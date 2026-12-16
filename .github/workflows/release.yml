@@ -48,10 +48,26 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
-        run: |
-          mkdir -p bin
+        run:
+          |
+          PKG_NAME="BattleshipServer-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          STAGE_DIR="stage/${PKG_NAME}"
+          mkdir -p "${STAGE_DIR}" release-assets
+          
+          # 1. 编译二进制到打包目录（Windows 保留 .exe，其他平台统一命名为 myapp）
           go build -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
-            -o "bin/BattleshipServer-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
+            -o "${STAGE_DIR}/myapp${{ matrix.ext }}" .
+          
+          # 2. 复制指定文件或目录到同一打包目录（按需增删）
+          cp README.md LICENSE "${STAGE_DIR}/"
+          cp config.example.json "${STAGE_DIR}/"
+          
+          # 3. 打包成压缩包
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd stage && zip -r "../release-assets/${PKG_NAME}.zip" "${PKG_NAME}")
+          else
+            tar -czf "release-assets/${PKG_NAME}.tar.gz" -C stage "${PKG_NAME}"
+          fi
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v3
