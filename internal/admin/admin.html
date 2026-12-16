@@ -73,6 +73,27 @@
     .msg-ok { background: rgba(34, 197, 94, 0.2); border: 1px solid #22c55e; color: #bbf7d0; }
     .msg-err { background: rgba(239, 68, 68, 0.2); border: 1px solid #ef4444; color: #fecaca; }
     .sub-saves { background: rgba(4, 12, 22, 0.78); padding: 10px 14px; border-radius: 8px; margin-top: 6px; }
+    .trace-box {
+      margin-top: 14px; background: #050d17; border: 1px solid rgba(125, 211, 252, 0.3);
+      border-radius: 9px; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-all;
+      max-height: 280px; overflow-y: auto; display: none;
+    }
+    .trace-box.ok { border-color: #22c55e; color: #bbf7d0; }
+    .trace-box.err { border-color: #ef4444; color: #fecaca; }
+    .log-list { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
+    .log-item {
+      background: rgba(6, 15, 26, 0.88); border: 1px solid rgba(125, 211, 252, 0.2);
+      border-radius: 8px; padding: 9px 12px; font-size: 12.5px;
+    }
+    .log-item.lvl-ERROR { border-left: 3px solid #ef4444; }
+    .log-item.lvl-WARN { border-left: 3px solid #f59e0b; }
+    .log-item.lvl-INFO { border-left: 3px solid #38bdf8; }
+    .log-detail {
+      margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: #040a12;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px; line-height: 1.55; color: #cbd5e1; white-space: pre-wrap; word-break: break-all;
+    }
   </style>
 </head>
 <body>
@@ -108,6 +129,7 @@
         <button class="tab-btn" data-tab="rooms">⚔ PVP 对战房间管理</button>
         <button class="tab-btn" data-tab="pvp">🛡 PVP 全局单位上限配置</button>
         <button class="tab-btn" data-tab="email">📧 邮箱 / SMTP 配置</button>
+        <button class="tab-btn" data-tab="logs">📜 系统与邮件日志</button>
         <button class="tab-btn" data-tab="exports">📤 导出码管理</button>
       </div>
 
@@ -115,14 +137,54 @@
       <div id="tab-users" class="card">
         <h2>
           <span>👥 玩家列表与服务器存储栏位限额</span>
-          <div style="display:flex;gap:8px;align-items:center">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <span style="font-size:12px;color:#a5c4df">全局默认栏位上限:</span>
             <input type="number" id="def-max-slots" min="0" max="100" style="width:74px" />
             <button class="btn btn-primary" id="save-def-slots-btn">保存默认上限</button>
             <input id="user-search" placeholder="搜索用户名或邮箱..." style="width:175px" />
             <button class="btn" id="refresh-users-btn">刷新</button>
+            <button class="btn btn-primary" id="toggle-create-user-btn">➕ 创建用户</button>
           </div>
         </h2>
+
+        <div id="create-user-panel" style="display:none;background:rgba(6,15,26,0.9);border:1px solid rgba(56,189,248,0.45);border-radius:10px;padding:14px 16px;margin-bottom:14px">
+          <div style="font-size:14px;font-weight:700;color:#7dd3fc;margin-bottom:10px">➕ 管理员直接创建用户账号（免邮箱验证码）</div>
+          <div class="grid-2">
+            <div class="form-row">
+              <label>用户名（必填，2~32字符，不含 @）</label>
+              <input id="cu-username" placeholder="如 captain_01" />
+            </div>
+            <div class="form-row">
+              <label>初始密码（必填，4~64字符）</label>
+              <input id="cu-password" type="password" placeholder="设置初始登录密码" />
+            </div>
+            <div class="form-row">
+              <label>绑定邮箱（选填，可用于登录及重置密码）</label>
+              <input id="cu-email" type="email" placeholder="可选，如 captain@example.com" />
+            </div>
+            <div class="form-row">
+              <label>账号角色</label>
+              <select id="cu-role">
+                <option value="user">普通玩家 (user)</option>
+                <option value="admin">管理员 (admin)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>自定义服务器存档栏位上限（选填，留空跟随全局默认）</label>
+              <input id="cu-max-slots" type="number" min="0" max="200" placeholder="留空使用默认上限" />
+            </div>
+            <div class="form-row" style="justify-content:flex-end">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:20px">
+                <input type="checkbox" id="cu-email-verified" checked /> 绑定邮箱直接标记为已验证
+              </label>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:6px">
+            <button class="btn btn-primary" id="cu-submit-btn" style="padding:8px 18px">✅ 确认创建用户</button>
+            <button class="btn" id="cu-cancel-btn">取消</button>
+          </div>
+        </div>
+
         <div id="users-table-wrap"></div>
       </div>
 
@@ -159,9 +221,12 @@
 
       <!-- Tab: Email / SMTP Configuration -->
       <div id="tab-email" class="card" style="display:none">
-        <h2><span>📧 邮箱验证与重置密码 SMTP 配置</span></h2>
+        <h2>
+          <span>📧 邮箱验证与重置密码 SMTP 配置</span>
+          <span class="pill pill-ok">🔄 已开启与 config.json 双向同步</span>
+        </h2>
         <p style="font-size:12.5px;color:#94b3ce;margin-bottom:14px">
-          玩家注册账号与重置密码时均需要 6 位邮箱验证码。未启用 SMTP 时将自动进入开发演示模式（验证码输出至服务器控制台，并可选择是否在接口返回提示码）。
+          此处保存的 SMTP 配置会<strong>实时同步写入服务器 config.json</strong>（修改 config.json 重启后也会自动同步至此，两边始终一致）。点击「发送测试邮件」会直接使用当前表单参数进行测试，并在下方输出完整逐步握手诊断日志。
         </p>
         <div class="grid-2">
           <div class="form-row">
@@ -213,10 +278,41 @@
           </label>
         </div>
         <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          <button class="btn btn-primary" id="save-email-cfg-btn" style="padding:9px 20px">💾 保存邮箱配置</button>
+          <button class="btn btn-primary" id="save-email-cfg-btn" style="padding:9px 20px">💾 保存并同步 config.json</button>
           <input id="em-test-to" placeholder="输入测试收件邮箱..." style="width:230px" />
-          <button class="btn" id="send-test-email-btn" style="padding:9px 14px">📨 发送测试邮件</button>
+          <button class="btn" id="send-test-email-btn" style="padding:9px 14px">📨 发送测试邮件（显示诊断日志）</button>
         </div>
+
+        <div id="em-test-trace-box" class="trace-box"></div>
+
+        <div style="margin-top:18px;border-top:1px solid rgba(148,163,184,0.2);padding-top:14px">
+          <h2 style="margin-bottom:10px">
+            <span>📋 最近 SMTP 发信与诊断日志（同步落盘至 ./data/server.log）</span>
+            <div style="display:flex;gap:6px">
+              <button class="btn" id="refresh-smtp-logs-btn">🔄 刷新日志</button>
+              <button class="btn btn-danger" id="clear-smtp-logs-btn">清空 SMTP 日志</button>
+            </div>
+          </h2>
+          <div id="smtp-logs-wrap" class="log-list"></div>
+        </div>
+      </div>
+
+      <!-- Tab: System & Email Logs -->
+      <div id="tab-logs" class="card" style="display:none">
+        <h2>
+          <span>📜 服务器运行与邮件诊断日志（./data/server.log）</span>
+          <div style="display:flex;gap:8px;align-items:center">
+            <select id="log-cat-filter">
+              <option value="all">全部分类</option>
+              <option value="smtp">📧 仅看 SMTP 邮件</option>
+              <option value="auth">👤 仅看账号认证</option>
+              <option value="system">⚙ 仅看系统日志</option>
+            </select>
+            <button class="btn" id="refresh-all-logs-btn">🔄 刷新</button>
+            <button class="btn btn-danger" id="clear-all-logs-btn">清空内存日志</button>
+          </div>
+        </h2>
+        <div id="all-logs-wrap" class="log-list"></div>
       </div>
 
       <!-- Tab: Export Codes -->
@@ -319,12 +415,14 @@
         document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         const t = btn.dataset.tab;
-        ['users', 'rooms', 'pvp', 'email', 'exports'].forEach(id => {
+        ['users', 'rooms', 'pvp', 'email', 'logs', 'exports'].forEach(id => {
           document.getElementById('tab-' + id).style.display = id === t ? 'block' : 'none';
         });
         if (t === 'rooms') loadRooms();
         if (t === 'exports') loadExports();
         if (t === 'users') loadUsers();
+        if (t === 'email') loadLogs('smtp', 'smtp-logs-wrap');
+        if (t === 'logs') loadLogs(document.getElementById('log-cat-filter').value, 'all-logs-wrap');
       };
     });
 
@@ -436,6 +534,45 @@
       } catch (e) { showMsg(e.message, true); }
     };
     document.getElementById('refresh-users-btn').onclick = loadUsers;
+
+    const createUserPanel = document.getElementById('create-user-panel');
+    document.getElementById('toggle-create-user-btn').onclick = () => {
+      const open = createUserPanel.style.display === 'none';
+      createUserPanel.style.display = open ? 'block' : 'none';
+      if (open) document.getElementById('cu-username').focus();
+    };
+    document.getElementById('cu-cancel-btn').onclick = () => {
+      createUserPanel.style.display = 'none';
+    };
+    document.getElementById('cu-submit-btn').onclick = async () => {
+      const username = document.getElementById('cu-username').value.trim();
+      const password = document.getElementById('cu-password').value;
+      const email = document.getElementById('cu-email').value.trim();
+      const role = document.getElementById('cu-role').value;
+      const maxSlotsRaw = document.getElementById('cu-max-slots').value.trim();
+      const emailVerified = document.getElementById('cu-email-verified').checked;
+      const body = { username, password, email, role, emailVerified };
+      if (maxSlotsRaw !== '') {
+        body.maxSlots = Math.max(0, Number(maxSlotsRaw));
+      }
+      try {
+        const res = await api('/api/admin/users', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        showMsg('已成功创建用户：' + res.user.username + '（角色: ' + res.user.role + '）');
+        document.getElementById('cu-username').value = '';
+        document.getElementById('cu-password').value = '';
+        document.getElementById('cu-email').value = '';
+        document.getElementById('cu-max-slots').value = '';
+        document.getElementById('cu-role').value = 'user';
+        document.getElementById('cu-email-verified').checked = true;
+        createUserPanel.style.display = 'none';
+        await loadAll();
+      } catch (e) {
+        showMsg(e.message, true);
+      }
+    };
 
     async function loadRooms() {
       const data = await api('/api/admin/rooms');
@@ -574,34 +711,120 @@
       document.getElementById('em-dev-echo').checked = !!ec.devEchoCode;
     }
 
+    function readEmailForm() {
+      return {
+        enabled: document.getElementById('em-enabled').checked,
+        useSsl: document.getElementById('em-use-ssl').checked,
+        smtpHost: document.getElementById('em-host').value.trim(),
+        smtpPort: Number(document.getElementById('em-port').value) || 465,
+        smtpUser: document.getElementById('em-user').value.trim(),
+        smtpPass: document.getElementById('em-pass').value,
+        fromName: document.getElementById('em-from-name').value.trim(),
+        fromEmail: document.getElementById('em-from-email').value.trim(),
+        codeTtlMin: Number(document.getElementById('em-ttl').value) || 10,
+        resendSec: Number(document.getElementById('em-resend').value) || 60,
+        devEchoCode: document.getElementById('em-dev-echo').checked,
+      };
+    }
+
+    function escHtml(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    async function loadLogs(category, containerId) {
+      const wrap = document.getElementById(containerId);
+      if (!wrap) return;
+      try {
+        const q = category && category !== 'all' ? '?category=' + encodeURIComponent(category) : '';
+        const data = await api('/api/admin/logs' + q);
+        if (!data.logs || data.logs.length === 0) {
+          wrap.innerHTML = '<div style="color:#8aa7c2;font-size:12.5px;padding:8px 0">暂无日志记录</div>';
+          return;
+        }
+        wrap.innerHTML = data.logs.map(l => {
+          const pillCls = l.level === 'ERROR' ? 'pill-ban' : l.level === 'WARN' ? 'pill-admin' : 'pill-user';
+          return `
+            <div class="log-item lvl-${escHtml(l.level)}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <div>
+                  <span class="pill ${pillCls}">${escHtml(l.level)}</span>
+                  <span class="pill" style="background:rgba(148,163,184,0.2);color:#cbd5e1">${escHtml(l.category.toUpperCase())}</span>
+                  <strong style="margin-left:4px">${escHtml(l.summary)}</strong>
+                </div>
+                <small style="color:#8aa7c2;font-family:monospace">${escHtml(l.time)}</small>
+              </div>
+              ${l.detail ? `<div class="log-detail">${escHtml(l.detail)}</div>` : ''}
+            </div>`;
+        }).join('');
+      } catch (e) {
+        wrap.innerHTML = `<div style="color:#fca5a5">${escHtml(e.message)}</div>`;
+      }
+    }
+
     document.getElementById('save-email-cfg-btn').onclick = async () => {
       try {
-        const emailConfig = {
-          enabled: document.getElementById('em-enabled').checked,
-          useSsl: document.getElementById('em-use-ssl').checked,
-          smtpHost: document.getElementById('em-host').value.trim(),
-          smtpPort: Number(document.getElementById('em-port').value) || 465,
-          smtpUser: document.getElementById('em-user').value.trim(),
-          smtpPass: document.getElementById('em-pass').value,
-          fromName: document.getElementById('em-from-name').value.trim(),
-          fromEmail: document.getElementById('em-from-email').value.trim(),
-          codeTtlMin: Number(document.getElementById('em-ttl').value) || 10,
-          resendSec: Number(document.getElementById('em-resend').value) || 60,
-          devEchoCode: document.getElementById('em-dev-echo').checked,
-        };
+        const emailConfig = readEmailForm();
         const res = await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ emailConfig }) });
         if (res.emailConfig) renderEmailConfigForm(res.emailConfig);
-        showMsg('已保存邮箱与 SMTP 配置！');
+        showMsg('已保存邮箱配置并同步写入 ' + (res.configPath || 'config.json') + '！');
+        await loadLogs('smtp', 'smtp-logs-wrap');
       } catch (e) { showMsg(e.message, true); }
     };
 
     document.getElementById('send-test-email-btn').onclick = async () => {
       const toEmail = document.getElementById('em-test-to').value.trim();
+      const traceBox = document.getElementById('em-test-trace-box');
       if (!toEmail) { showMsg('请先输入测试收件邮箱', true); return; }
+      traceBox.style.display = 'block';
+      traceBox.className = 'trace-box';
+      traceBox.textContent = '⏳ 正在连接 SMTP 服务器并执行逐步握手诊断，请稍候...';
       try {
-        const res = await api('/api/admin/email/test', { method: 'POST', body: JSON.stringify({ toEmail }) });
-        showMsg(res.message || '测试邮件发送成功！');
-      } catch (e) { showMsg(e.message, true); }
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        const resp = await fetch('/api/admin/email/test', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ toEmail, emailConfig: readEmailForm() }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        const lines = Array.isArray(data.trace) ? data.trace.join('\n') : '';
+        if (resp.ok && data.ok) {
+          traceBox.className = 'trace-box ok';
+          traceBox.textContent = '✅ ' + (data.message || '测试邮件发送成功') + (lines ? '\n\n' + lines : '');
+          showMsg(data.message || '测试邮件发送成功！');
+        } else {
+          traceBox.className = 'trace-box err';
+          traceBox.textContent =
+            '❌ ' + (data.error || ('请求失败 (' + resp.status + ')')) +
+            (data.hint ? '\n💡 排查建议：' + data.hint : '') +
+            (lines ? '\n\n--- 逐步握手诊断日志 ---\n' + lines : '');
+          showMsg(data.error || '测试邮件发送失败，请查看下方诊断日志', true);
+        }
+      } catch (e) {
+        traceBox.className = 'trace-box err';
+        traceBox.textContent = '❌ 请求异常：' + e.message;
+        showMsg(e.message, true);
+      }
+      await loadLogs('smtp', 'smtp-logs-wrap');
+    };
+
+    document.getElementById('refresh-smtp-logs-btn').onclick = () => loadLogs('smtp', 'smtp-logs-wrap');
+    document.getElementById('clear-smtp-logs-btn').onclick = async () => {
+      await api('/api/admin/logs?category=smtp', { method: 'DELETE' });
+      await loadLogs('smtp', 'smtp-logs-wrap');
+      showMsg('已清空 SMTP 内存日志');
+    };
+    document.getElementById('log-cat-filter').onchange = () => {
+      loadLogs(document.getElementById('log-cat-filter').value, 'all-logs-wrap');
+    };
+    document.getElementById('refresh-all-logs-btn').onclick = () => {
+      loadLogs(document.getElementById('log-cat-filter').value, 'all-logs-wrap');
+    };
+    document.getElementById('clear-all-logs-btn').onclick = async () => {
+      const cat = document.getElementById('log-cat-filter').value;
+      await api('/api/admin/logs?category=' + encodeURIComponent(cat), { method: 'DELETE' });
+      await loadLogs(cat, 'all-logs-wrap');
+      showMsg('已清空所选分类的内存日志');
     };
 
     tryBoot();

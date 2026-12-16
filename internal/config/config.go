@@ -123,3 +123,25 @@ func Load(path string) (*Config, error) {
 	}
 	return cfg, nil
 }
+
+// Save atomically persists the current configuration back to config.json so Web Admin edits
+// and the on-disk config file stay strictly synchronized.
+func Save(path string, cfg *Config) error {
+	if strings.TrimSpace(path) == "" {
+		path = "config.json"
+	}
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return os.WriteFile(path, b, 0644)
+	}
+	return nil
+}

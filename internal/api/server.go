@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 
 	"BattleshipServer/internal/auth"
 	"BattleshipServer/internal/config"
 	"BattleshipServer/internal/db"
+	"BattleshipServer/internal/logger"
 	"BattleshipServer/internal/models"
 	"BattleshipServer/internal/room"
 )
@@ -20,19 +22,32 @@ const userCtxKey ctxKey = "auth_user"
 
 type Server struct {
 	Cfg       *config.Config
+	CfgPath   string
+	cfgMu     sync.Mutex
 	Store     *db.Store
 	Rooms     *room.Manager
 	AdminHTML []byte
 }
 
-func NewServer(cfg *config.Config, store *db.Store, rooms *room.Manager, adminFS embed.FS) *Server {
+func NewServer(cfg *config.Config, cfgPath string, store *db.Store, rooms *room.Manager, adminFS embed.FS) *Server {
 	htmlBytes, _ := adminFS.ReadFile("internal/admin/admin.html")
 	return &Server{
 		Cfg:       cfg,
+		CfgPath:   cfgPath,
 		Store:     store,
 		Rooms:     rooms,
 		AdminHTML: htmlBytes,
 	}
+}
+
+func (s *Server) syncConfigToDisk() error {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	if err := config.Save(s.CfgPath, s.Cfg); err != nil {
+		logger.Error("system", "同步配置写入 "+s.CfgPath+" 失败", err.Error())
+		return err
+	}
+	return nil
 }
 
 func (s *Server) Routes() http.Handler {
@@ -68,6 +83,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/admin/dashboard", s.requireAdmin(s.handleAdminDashboard))
 	mux.HandleFunc("/api/admin/settings", s.requireAdmin(s.handleAdminSettings))
 	mux.HandleFunc("/api/admin/email/test", s.requireAdmin(s.handleAdminTestEmail))
+	mux.HandleFunc("/api/admin/logs", s.requireAdmin(s.handleAdminLogs))
 	mux.HandleFunc("/api/admin/users", s.requireAdmin(s.handleAdminUsers))
 	mux.HandleFunc("/api/admin/users/", s.requireAdmin(s.handleAdminUserItem))
 	mux.HandleFunc("/api/admin/saves/", s.requireAdmin(s.handleAdminDeleteSave))

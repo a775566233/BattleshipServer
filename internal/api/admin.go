@@ -2,13 +2,17 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"BattleshipServer/internal/db"
+	"BattleshipServer/internal/logger"
 	"BattleshipServer/internal/mailer"
 	"BattleshipServer/internal/models"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +57,8 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "更新默认栏位上限失败")
 				return
 			}
+			s.Cfg.DefaultMaxSlots = v
+			_ = s.syncConfigToDisk()
 		}
 		if req.PVPLimits != nil {
 			if req.PVPLimits.MaxShipsPerFleet < 1 {
@@ -63,6 +69,7 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		configSynced := false
 		if req.EmailConfig != nil {
 			cur := s.Store.GetEmailConfig(s.Cfg.Email)
 			next := *req.EmailConfig
@@ -75,12 +82,28 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "更新邮箱 SMTP 配置失败")
 				return
 			}
+			s.Cfg.Email = next
+			if err := s.syncConfigToDisk(); err != nil {
+				writeError(w, http.StatusInternalServerError, "数据库已保存，但同步写入 config.json 失败: "+err.Error())
+				return
+			}
+			configSynced = true
+			mode := "STARTTLS/明文"
+			if next.UseSSL {
+				mode = "隐式 SSL/TLS"
+			}
+			logger.Info("smtp",
+				"管理员已更新 SMTP 配置并同步至 "+s.CfgPath,
+				"启用状态="+strconv.FormatBool(next.Enabled)+" | 主机="+next.SMTPHost+":"+strconv.Itoa(next.SMTPPort)+" ("+mode+") | 账号="+next.SMTPUser+" | 发件人="+next.FromEmail,
+			)
 		}
 		emailCfg := s.Store.GetEmailConfig(s.Cfg.Email)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"defaultMaxSlots": s.Store.GetDefaultMaxSlots(),
 			"pvpLimits":       s.Store.GetPVPLimits(),
 			"emailConfig":     emailCfg.ToPublic(),
+			"configSynced":    configSynced,
+			"configPath":      s.CfgPath,
 		})
 
 	default:
@@ -94,7 +117,8 @@ func (s *Server) handleAdminTestEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ToEmail string `json:"toEmail"`
+		ToEmail     string              `json:"toEmail"`
+		EmailConfig *models.EmailConfig `json:"emailConfig"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误")
@@ -105,32 +129,177 @@ func (s *Server) handleAdminTestEmail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	emailCfg := s.Store.GetEmailConfig(s.Cfg.Email)
-	if err := mailer.SendTestEmail(emailCfg, toEmail); err != nil {
-		writeError(w, http.StatusBadGateway, "测试邮件发送失败: "+err.Error())
+
+	savedCfg := s.Store.GetEmailConfig(s.Cfg.Email)
+	testCfg := savedCfg
+	if req.EmailConfig != nil {
+		testCfg = *req.EmailConfig
+		if strings.TrimSpace(testCfg.SMTPPass) == "" {
+			testCfg.SMTPPass = savedCfg.SMTPPass
+		}
+		testCfg = testCfg.Normalize()
+	}
+
+	res, sendErr := mailer.SendTestEmail(testCfg, toEmail)
+	if sendErr != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"ok":    false,
+			"error": "测试邮件发送失败: " + sendErr.Error(),
+			"hint":  res.Hint,
+			"trace": res.Trace,
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"message": "测试邮件已成功发送至 " + toEmail,
+		"trace":   res.Trace,
 	})
 }
 
+func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		cat := r.URL.Query().Get("category")
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"logs":    logger.List(cat, limit),
+			"logFile": "./data/server.log",
+		})
+	case http.MethodDelete:
+		cat := r.URL.Query().Get("category")
+		logger.Clear(cat)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "仅支持 GET / DELETE")
+	}
+}
+
 func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "仅支持 GET")
-		return
+	switch r.Method {
+	case http.MethodGet:
+		q := r.URL.Query().Get("q")
+		users, err := s.Store.ListUsers(q)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "获取玩家列表失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"users":           users,
+			"defaultMaxSlots": s.Store.GetDefaultMaxSlots(),
+		})
+
+	case http.MethodPost:
+		var req struct {
+			Username      string `json:"username"`
+			Password      string `json:"password"`
+			Email         string `json:"email"`
+			EmailVerified *bool  `json:"emailVerified"`
+			Role          string `json:"role"`
+			MaxSlots      *int   `json:"maxSlots"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "请求格式错误")
+			return
+		}
+		username := strings.TrimSpace(req.Username)
+		password := strings.TrimSpace(req.Password)
+		if len(username) < 2 || len(username) > 32 {
+			writeError(w, http.StatusBadRequest, "用户名长度需为 2～32 个字符")
+			return
+		}
+		if strings.Contains(username, "@") {
+			writeError(w, http.StatusBadRequest, "用户名不能包含 @ 符号")
+			return
+		}
+		if len(password) < 4 || len(password) > 64 {
+			writeError(w, http.StatusBadRequest, "密码长度需为 4～64 个字符")
+			return
+		}
+
+		email := ""
+		emailVerified := false
+		if strings.TrimSpace(req.Email) != "" {
+			normEmail, err := normalizeAndValidateEmail(req.Email)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			email = normEmail
+			if req.EmailVerified == nil || *req.EmailVerified {
+				emailVerified = true
+			}
+		}
+
+		role := strings.ToLower(strings.TrimSpace(req.Role))
+		if role == "" {
+			role = "user"
+		}
+		if role != "user" && role != "admin" {
+			writeError(w, http.StatusBadRequest, "角色只能为 user 或 admin")
+			return
+		}
+
+		if _, err := s.Store.GetUserByUsername(username); err == nil {
+			writeError(w, http.StatusConflict, "用户名已存在，请换一个")
+			return
+		}
+		if email != "" {
+			if _, err := s.Store.GetUserByEmail(email); err == nil {
+				writeError(w, http.StatusConflict, "该邮箱已被其他账号使用")
+				return
+			}
+		}
+
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "密码加密失败")
+			return
+		}
+
+		u, err := s.Store.CreateUserWithEmail(username, email, string(hash), role, emailVerified)
+		if err != nil {
+			if errors.Is(err, db.ErrDuplicateEmail) {
+				writeError(w, http.StatusConflict, "该邮箱已被其他账号使用")
+				return
+			}
+			if errors.Is(err, db.ErrDuplicate) {
+				writeError(w, http.StatusConflict, "用户名已存在，请换一个")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "创建用户失败: "+err.Error())
+			return
+		}
+
+		if req.MaxSlots != nil && *req.MaxSlots >= 0 {
+			if err := s.Store.UpdateUserAdmin(u.ID, req.MaxSlots, false, nil, nil); err == nil {
+				if refreshed, gErr := s.Store.GetUserByID(u.ID); gErr == nil {
+					u = refreshed
+				}
+			}
+		}
+
+		adminUser := currentUser(r)
+		adminName := "admin"
+		if adminUser != nil {
+			adminName = adminUser.Username
+		}
+		emailDisp := email
+		if emailDisp == "" {
+			emailDisp = "未绑定"
+		}
+		logger.Info("auth",
+			fmt.Sprintf("管理员 %s 创建了用户: %s (角色=%s, 邮箱=%s, 栏位上限=%d)", adminName, u.Username, u.Role, emailDisp, u.EffectiveSlots),
+			"",
+		)
+		writeJSON(w, http.StatusCreated, map[string]any{"user": u})
+
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "仅支持 GET / POST")
 	}
-	q := r.URL.Query().Get("q")
-	users, err := s.Store.ListUsers(q)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "获取玩家列表失败")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"users":           users,
-		"defaultMaxSlots": s.Store.GetDefaultMaxSlots(),
-	})
 }
 
 func (s *Server) handleAdminUserItem(w http.ResponseWriter, r *http.Request) {

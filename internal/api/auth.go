@@ -15,6 +15,7 @@ import (
 
 	"BattleshipServer/internal/auth"
 	"BattleshipServer/internal/db"
+	"BattleshipServer/internal/logger"
 	"BattleshipServer/internal/mailer"
 
 	"golang.org/x/crypto/bcrypt"
@@ -106,7 +107,11 @@ func (s *Server) issueEmailCode(w http.ResponseWriter, email, purpose string) {
 
 	res, err := mailer.SendVerificationCode(emailCfg, email, purpose, code)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "邮件发送失败: "+err.Error())
+		errText := "邮件发送失败: " + err.Error()
+		if res.Hint != "" {
+			errText += "（" + res.Hint + "）"
+		}
+		writeError(w, http.StatusBadGateway, errText)
 		return
 	}
 
@@ -252,6 +257,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = s.Store.MarkVerificationUsed(verifID)
+	logger.Info("auth", fmt.Sprintf("新玩家邮箱验证注册成功: %s (%s)", u.Username, u.Email), "")
 
 	token, err := auth.SignToken(s.Cfg.JWTSecret, u.ID, u.Username, u.Role, 7*24*time.Hour)
 	if err != nil {
@@ -387,6 +393,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.MarkVerificationUsed(verifID)
+	logger.Info("auth", fmt.Sprintf("玩家通过邮箱验证码重置密码成功: %s (%s)", u.Username, u.Email), "")
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
