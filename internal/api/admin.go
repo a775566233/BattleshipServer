@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"BattleshipServer/internal/db"
+	"BattleshipServer/internal/mailer"
 	"BattleshipServer/internal/models"
 )
 
@@ -15,24 +16,29 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "仅支持 GET")
 		return
 	}
+	emailCfg := s.Store.GetEmailConfig(s.Cfg.Email)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"stats":     s.Store.GetDashboardStats(s.Rooms.Count()),
-		"pvpLimits": s.Store.GetPVPLimits(),
+		"stats":       s.Store.GetDashboardStats(s.Rooms.Count()),
+		"pvpLimits":   s.Store.GetPVPLimits(),
+		"emailConfig": emailCfg.ToPublic(),
 	})
 }
 
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		emailCfg := s.Store.GetEmailConfig(s.Cfg.Email)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"defaultMaxSlots": s.Store.GetDefaultMaxSlots(),
 			"pvpLimits":       s.Store.GetPVPLimits(),
+			"emailConfig":     emailCfg.ToPublic(),
 		})
 
 	case http.MethodPut:
 		var req struct {
-			DefaultMaxSlots *int              `json:"defaultMaxSlots"`
-			PVPLimits       *models.PVPLimits `json:"pvpLimits"`
+			DefaultMaxSlots *int                `json:"defaultMaxSlots"`
+			PVPLimits       *models.PVPLimits   `json:"pvpLimits"`
+			EmailConfig     *models.EmailConfig `json:"emailConfig"`
 		}
 		if err := decodeJSON(r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "配置格式错误")
@@ -57,14 +63,57 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if req.EmailConfig != nil {
+			cur := s.Store.GetEmailConfig(s.Cfg.Email)
+			next := *req.EmailConfig
+			// Keep existing SMTP password if admin left the password box blank
+			if strings.TrimSpace(next.SMTPPass) == "" {
+				next.SMTPPass = cur.SMTPPass
+			}
+			next = next.Normalize()
+			if err := s.Store.SetEmailConfig(next); err != nil {
+				writeError(w, http.StatusInternalServerError, "更新邮箱 SMTP 配置失败")
+				return
+			}
+		}
+		emailCfg := s.Store.GetEmailConfig(s.Cfg.Email)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"defaultMaxSlots": s.Store.GetDefaultMaxSlots(),
 			"pvpLimits":       s.Store.GetPVPLimits(),
+			"emailConfig":     emailCfg.ToPublic(),
 		})
 
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "不支持的方法")
 	}
+}
+
+func (s *Server) handleAdminTestEmail(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	var req struct {
+		ToEmail string `json:"toEmail"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	toEmail, err := normalizeAndValidateEmail(req.ToEmail)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	emailCfg := s.Store.GetEmailConfig(s.Cfg.Email)
+	if err := mailer.SendTestEmail(emailCfg, toEmail); err != nil {
+		writeError(w, http.StatusBadGateway, "测试邮件发送失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"message": "测试邮件已成功发送至 " + toEmail,
+	})
 }
 
 func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {

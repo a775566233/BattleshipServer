@@ -7,17 +7,20 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"BattleshipServer/internal/models"
 )
 
 type Config struct {
-	Port             int      `json:"port"`
-	DBDriver         string   `json:"dbDriver"` // sqlite | mysql | postgres
-	DBDsn            string   `json:"dbDsn"`
-	JWTSecret        string   `json:"jwtSecret"`
-	DefaultAdminUser string   `json:"defaultAdminUser"`
-	DefaultAdminPass string   `json:"defaultAdminPass"`
-	DefaultMaxSlots  int      `json:"defaultMaxSlots"`
-	CORSOrigins      []string `json:"corsOrigins"`
+	Port             int                `json:"port"`
+	DBDriver         string             `json:"dbDriver"` // sqlite | mysql | postgres
+	DBDsn            string             `json:"dbDsn"`
+	JWTSecret        string             `json:"jwtSecret"`
+	DefaultAdminUser string             `json:"defaultAdminUser"`
+	DefaultAdminPass string             `json:"defaultAdminPass"`
+	DefaultMaxSlots  int                `json:"defaultMaxSlots"`
+	CORSOrigins      []string           `json:"corsOrigins"`
+	Email            models.EmailConfig `json:"email"`
 }
 
 func randomHex(nBytes int) string {
@@ -36,6 +39,7 @@ func Load(path string) (*Config, error) {
 		DefaultAdminPass: "admin123",
 		DefaultMaxSlots:  5,
 		CORSOrigins:      []string{"*"},
+		Email:            models.DefaultEmailConfig(),
 	}
 
 	if raw, err := os.ReadFile(path); err == nil {
@@ -75,6 +79,37 @@ func Load(path string) (*Config, error) {
 			cfg.DefaultMaxSlots = n
 		}
 	}
+	if v := os.Getenv("SMTP_ENABLED"); v != "" {
+		cfg.Email.Enabled = strings.EqualFold(v, "true") || v == "1"
+	}
+	if v := os.Getenv("SMTP_HOST"); v != "" {
+		cfg.Email.SMTPHost = strings.TrimSpace(v)
+	}
+	if v := os.Getenv("SMTP_PORT"); v != "" {
+		if p, err := strconv.Atoi(v); err == nil && p > 0 {
+			cfg.Email.SMTPPort = p
+		}
+	}
+	if v := os.Getenv("SMTP_USER"); v != "" {
+		cfg.Email.SMTPUser = strings.TrimSpace(v)
+	}
+	if v := os.Getenv("SMTP_PASS"); v != "" {
+		cfg.Email.SMTPPass = v
+	}
+	if v := os.Getenv("SMTP_FROM_NAME"); v != "" {
+		cfg.Email.FromName = strings.TrimSpace(v)
+	}
+	if v := os.Getenv("SMTP_FROM_EMAIL"); v != "" {
+		cfg.Email.FromEmail = strings.TrimSpace(v)
+	}
+	if v := os.Getenv("SMTP_USE_SSL"); v != "" {
+		cfg.Email.UseSSL = strings.EqualFold(v, "true") || v == "1"
+	}
+	if v := os.Getenv("EMAIL_DEV_ECHO"); v != "" {
+		cfg.Email.DevEchoCode = strings.EqualFold(v, "true") || v == "1"
+	}
+
+	cfg.Email = cfg.Email.Normalize()
 
 	cfg.DBDriver = strings.ToLower(strings.TrimSpace(cfg.DBDriver))
 	if cfg.DBDriver == "postgresql" || cfg.DBDriver == "pg" {
