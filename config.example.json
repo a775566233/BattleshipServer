@@ -1,0 +1,24 @@
+{
+  "port": 8080,
+  "dbDriver": "sqlite",
+  "dbDsn": "./data/battleship.db",
+  "jwtSecret": "change-me-in-production-battleship-secret-key",
+  "defaultAdminUser": "admin",
+  "defaultAdminPass": "admin123",
+  "defaultMaxSlots": 5,
+  "corsOrigins": ["*"],
+  "_examples": {
+    "sqlite": {
+      "dbDriver": "sqlite",
+      "dbDsn": "./data/battleship.db"
+    },
+    "mysql": {
+      "dbDriver": "mysql",
+      "dbDsn": "root:password@tcp(127.0.0.1:3306)/battleship?parseTime=true&charset=utf8mb4"
+    },
+    "postgres": {
+      "dbDriver": "postgres",
+      "dbDsn": "postgres://postgres:password@127.0.0.1:5432/battleship?sslmode=disable"
+    }
+  }
+}

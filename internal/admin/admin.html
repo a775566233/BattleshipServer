@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>海战模拟器 · 服务器管理后台</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top, #0f253c 0%, #07111c 65%);
+      color: #e6f0fa;
+      min-height: 100vh;
+    }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 14px 24px; background: rgba(7, 17, 29, 0.92);
+      border-bottom: 1px solid rgba(110, 175, 230, 0.25);
+    }
+    .brand { font-size: 18px; font-weight: 800; color: #7dd3fc; display: flex; gap: 10px; align-items: center; }
+    .container { max-width: 1260px; margin: 22px auto; padding: 0 20px 40px; }
+    .card {
+      background: rgba(11, 24, 39, 0.92); border: 1px solid rgba(118, 175, 224, 0.24);
+      border-radius: 12px; padding: 18px 20px; margin-bottom: 18px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+    .card h2 { font-size: 15px; color: #7dd3fc; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .stat-box {
+      background: rgba(18, 38, 60, 0.72); border: 1px solid rgba(125, 211, 252, 0.22);
+      border-radius: 10px; padding: 14px 16px;
+    }
+    .stat-label { font-size: 12px; color: #94b3ce; }
+    .stat-val { font-size: 26px; font-weight: 800; color: #f8fafc; margin-top: 4px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .tab-btn {
+      padding: 8px 16px; border-radius: 8px; border: 1px solid rgba(125, 211, 252, 0.25);
+      background: rgba(15, 32, 50, 0.8); color: #cde1f4; cursor: pointer; font-size: 13px; font-weight: 600;
+    }
+    .tab-btn.active { background: rgba(56, 189, 248, 0.28); border-color: #38bdf8; color: #fff; }
+    .btn {
+      padding: 6px 12px; border-radius: 7px; border: 1px solid rgba(125, 211, 252, 0.3);
+      background: rgba(30, 58, 88, 0.85); color: #eef6ff; cursor: pointer; font-size: 12.5px; font-weight: 600;
+    }
+    .btn:hover { background: rgba(56, 189, 248, 0.35); }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #38bdf8; }
+    .btn-danger { background: rgba(220, 38, 38, 0.3); border-color: rgba(248, 113, 113, 0.65); color: #fecaca; }
+    .btn-danger:hover { background: rgba(220, 38, 38, 0.55); }
+    input, select {
+      background: rgba(6, 15, 26, 0.9); border: 1px solid rgba(125, 211, 252, 0.3);
+      color: #f1f5f9; border-radius: 6px; padding: 7px 10px; font-size: 13px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid rgba(148, 163, 184, 0.16); vertical-align: middle; }
+    th { color: #8ec5eb; font-weight: 700; font-size: 12px; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .pill-admin { background: rgba(245, 158, 11, 0.25); color: #fde68a; }
+    .pill-user { background: rgba(56, 189, 248, 0.2); color: #93c5fd; }
+    .pill-ban { background: rgba(239, 68, 68, 0.3); color: #fca5a5; }
+    .pill-ok { background: rgba(34, 197, 94, 0.25); color: #86efac; }
+    .pill-hidden { background: rgba(168, 85, 247, 0.25); color: #e9d5ff; }
+    .login-wrap { max-width: 400px; margin: 90px auto; }
+    .form-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .form-row label { font-size: 12.5px; color: #a7c4de; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .cat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 8px; }
+    .cat-item {
+      background: rgba(8, 18, 31, 0.8); border: 1px solid rgba(125, 211, 252, 0.2);
+      border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .msg { padding: 8px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; display: none; }
+    .msg.show { display: block; }
+    .msg-ok { background: rgba(34, 197, 94, 0.2); border: 1px solid #22c55e; color: #bbf7d0; }
+    .msg-err { background: rgba(239, 68, 68, 0.2); border: 1px solid #ef4444; color: #fecaca; }
+    .sub-saves { background: rgba(4, 12, 22, 0.78); padding: 10px 14px; border-radius: 8px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">⚓ 3D 历史海战模拟器 · 后端管理控制台</div>
+    <div id="top-user" style="display:flex;gap:10px;align-items:center;font-size:13px"></div>
+  </div>
+
+  <div class="container">
+    <div id="global-msg" class="msg"></div>
+
+    <!-- Login View -->
+    <div id="login-view" class="card login-wrap">
+      <h2>🔐 管理员登录</h2>
+      <div class="form-row">
+        <label>管理员账号</label>
+        <input id="adm-user" value="admin" placeholder="输入管理员用户名" />
+      </div>
+      <div class="form-row">
+        <label>密码</label>
+        <input id="adm-pass" type="password" value="admin123" placeholder="输入密码" />
+      </div>
+      <button class="btn btn-primary" style="width:100%;padding:10px" id="adm-login-btn">登录管理后台</button>
+      <p style="font-size:11.5px;color:#8aa7c2;margin-top:10px">默认初始化账号：admin / admin123（可在 config.json 或环境变量修改）</p>
+    </div>
+
+    <!-- Main Dashboard View -->
+    <div id="main-view" style="display:none">
+      <div class="stats-grid" id="stats-grid"></div>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="users">👥 玩家与存储栏位管理</button>
+        <button class="tab-btn" data-tab="rooms">⚔ PVP 对战房间管理</button>
+        <button class="tab-btn" data-tab="pvp">🛡 PVP 全局单位上限配置</button>
+        <button class="tab-btn" data-tab="exports">📤 导出码管理</button>
+      </div>
+
+      <!-- Tab: Users & Save Slots -->
+      <div id="tab-users" class="card">
+        <h2>
+          <span>👥 玩家列表与服务器存储栏位限额</span>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span style="font-size:12px;color:#a5c4df">全局默认栏位上限:</span>
+            <input type="number" id="def-max-slots" min="0" max="100" style="width:74px" />
+            <button class="btn btn-primary" id="save-def-slots-btn">保存默认上限</button>
+            <input id="user-search" placeholder="搜索用户名..." style="width:160px" />
+            <button class="btn" id="refresh-users-btn">刷新</button>
+          </div>
+        </h2>
+        <div id="users-table-wrap"></div>
+      </div>
+
+      <!-- Tab: Active PVP Rooms -->
+      <div id="tab-rooms" class="card" style="display:none">
+        <h2>
+          <span>⚔ 实时 PVP 对战房间（含隐藏房间）</span>
+          <button class="btn" id="refresh-rooms-btn">刷新房间</button>
+        </h2>
+        <div id="rooms-table-wrap"></div>
+      </div>
+
+      <!-- Tab: PVP Server Global Limits -->
+      <div id="tab-pvp" class="card" style="display:none">
+        <h2><span>🛡 服务器全局 PVP 单位种类与数量上限（房主自定义限制不可超过此处上限）</span></h2>
+        <div class="grid-2">
+          <div class="form-row">
+            <label>单方最大舰船总数</label>
+            <input type="number" id="pvp-max-ships" min="1" max="20" />
+          </div>
+          <div class="form-row">
+            <label>单方最大总排水量上限 (吨)</label>
+            <input type="number" id="pvp-max-tons" min="5000" max="1000000" step="5000" />
+          </div>
+        </div>
+        <div style="font-size:12.5px;color:#93c5fd;margin-top:6px">⚓ 允许出战的舰种与各舰种数量上限：</div>
+        <div class="cat-grid" id="pvp-cats-grid"></div>
+        <div style="font-size:12.5px;color:#fde68a;margin-top:16px">🏝 两栖作战 · 防御工事、火炮、陆战与航空单位限制：</div>
+        <div class="cat-grid" id="pvp-units-grid"></div>
+        <div style="margin-top:16px">
+          <button class="btn btn-primary" id="save-pvp-limits-btn" style="padding:9px 20px">💾 保存服务器 PVP 上限</button>
+        </div>
+      </div>
+
+      <!-- Tab: Export Codes -->
+      <div id="tab-exports" class="card" style="display:none">
+        <h2>
+          <span>📤 玩家分享的导出码清单</span>
+          <button class="btn" id="refresh-exports-btn">刷新</button>
+        </h2>
+        <div id="exports-table-wrap"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CATS = [
+      { id: 'BB', name: '战列舰 (BB)' },
+      { id: 'BC', name: '战列巡洋舰 (BC)' },
+      { id: 'CA', name: '重巡洋舰 (CA)' },
+      { id: 'CL', name: '轻巡洋舰 (CL)' },
+      { id: 'DD', name: '驱逐舰 (DD)' },
+      { id: 'TB', name: '鱼雷艇 (TB)' },
+      { id: 'CV', name: '航空母舰 (CV)' },
+    ];
+    const EXTRA_UNITS = [
+      { id: 'coastal_battery', name: '🎯 岸防炮阵地', unit: '座', def: 6, max: 30 },
+      { id: 'airfield', name: '🛫 岛屿机场', unit: '座', def: 2, max: 10 },
+      { id: 'pillbox', name: '🧱 机枪碉堡', unit: '座', def: 8, max: 40 },
+      { id: 'at_bunker', name: '🛡 反坦克碉堡', unit: '座', def: 6, max: 30 },
+      { id: 'aa_fort', name: '💥 88mm防空阵地', unit: '座', def: 6, max: 30 },
+      { id: 'trench', name: '🪖 防御战壕', unit: '条', def: 10, max: 40 },
+      { id: 'tank', name: '🚜 登陆/守备坦克', unit: '辆', def: 10, max: 40 },
+      { id: 'artillery', name: '💣 野战火炮', unit: '门', def: 6, max: 30 },
+      { id: 'infantry', name: '🔫 步兵班', unit: '支', def: 16, max: 60 },
+      { id: 'landing_craft', name: '🚤 两栖登陆艇', unit: '艘', def: 8, max: 30 },
+      { id: 'aircraft', name: '✈ 航母/机场机库', unit: '架', def: 90, max: 240 },
+    ];
+    let token = localStorage.getItem('bs_admin_token') || '';
+    let currentLimits = null;
+    let expandedUserId = null;
+
+    function showMsg(text, isErr = false) {
+      const el = document.getElementById('global-msg');
+      el.textContent = text;
+      el.className = 'msg show ' + (isErr ? 'msg-err' : 'msg-ok');
+      setTimeout(() => el.classList.remove('show'), 4000);
+    }
+
+    async function api(path, opts = {}) {
+      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      const res = await fetch(path, { ...opts, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '请求失败 (' + res.status + ')');
+      return data;
+    }
+
+    async function tryBoot() {
+      if (!token) return;
+      try {
+        const me = await api('/api/auth/me');
+        if (me.user.role !== 'admin') throw new Error('当前账号非管理员');
+        document.getElementById('login-view').style.display = 'none';
+        document.getElementById('main-view').style.display = 'block';
+        document.getElementById('top-user').innerHTML = `
+          <span>管理员: <strong>${me.user.username}</strong></span>
+          <button class="btn" id="logout-btn">退出登录</button>
+        `;
+        document.getElementById('logout-btn').onclick = () => {
+          localStorage.removeItem('bs_admin_token');
+          token = '';
+          location.reload();
+        };
+        await loadAll();
+      } catch (e) {
+        localStorage.removeItem('bs_admin_token');
+        token = '';
+      }
+    }
+
+    document.getElementById('adm-login-btn').onclick = async () => {
+      try {
+        const username = document.getElementById('adm-user').value.trim();
+        const password = document.getElementById('adm-pass').value;
+        const data = await api('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ username, password }),
+        });
+        if (data.user.role !== 'admin') throw new Error('该账号不是管理员，无法进入后台');
+        token = data.token;
+        localStorage.setItem('bs_admin_token', token);
+        showMsg('管理员登录成功');
+        await tryBoot();
+      } catch (e) {
+        showMsg(e.message, true);
+      }
+    };
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const t = btn.dataset.tab;
+        ['users', 'rooms', 'pvp', 'exports'].forEach(id => {
+          document.getElementById('tab-' + id).style.display = id === t ? 'block' : 'none';
+        });
+        if (t === 'rooms') loadRooms();
+        if (t === 'exports') loadExports();
+        if (t === 'users') loadUsers();
+      };
+    });
+
+    async function loadAll() {
+      const dash = await api('/api/admin/dashboard');
+      const st = dash.stats;
+      currentLimits = dash.pvpLimits;
+      document.getElementById('stats-grid').innerHTML = `
+        <div class="stat-box"><div class="stat-label">数据库引擎</div><div class="stat-val" style="color:#38bdf8">${st.dbDriver.toUpperCase()}</div></div>
+        <div class="stat-box"><div class="stat-label">注册玩家总数</div><div class="stat-val">${st.totalUsers}</div></div>
+        <div class="stat-box"><div class="stat-label">服务器存档总数</div><div class="stat-val">${st.totalSaves}</div></div>
+        <div class="stat-box"><div class="stat-label">导出码总数</div><div class="stat-val">${st.totalExports}</div></div>
+        <div class="stat-box"><div class="stat-label">在线 PVP 房间</div><div class="stat-val" style="color:#4ade80">${st.activeRooms}</div></div>
+      `;
+      document.getElementById('def-max-slots').value = st.defaultMaxSlots;
+      renderPVPLimitsForm(currentLimits);
+      await Promise.all([loadUsers(), loadRooms(), loadExports()]);
+    }
+
+    async function loadUsers() {
+      const q = document.getElementById('user-search').value.trim();
+      const data = await api('/api/admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
+      const rows = data.users.map(u => `
+        <tr>
+          <td>#${u.id}</td>
+          <td><strong>${u.username}</strong> ${u.role === 'admin' ? '<span class="pill pill-admin">管理员</span>' : '<span class="pill pill-user">玩家</span>'} ${u.banned ? '<span class="pill pill-ban">已封禁</span>' : ''}</td>
+          <td><strong>${u.usedSlots}</strong> / ${u.effectiveMaxSlots} ${u.maxSlots === null ? '<small style="color:#8aa7c2">(默认)</small>' : '<small style="color:#fde68a">(定制)</small>'}</td>
+          <td>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input type="number" id="u-slot-${u.id}" min="0" max="200" value="${u.effectiveMaxSlots}" style="width:72px;padding:4px 6px" />
+              <button class="btn" onclick="updateUserSlots(${u.id}, false)">设上限</button>
+              <button class="btn" onclick="updateUserSlots(${u.id}, true)">恢复默认</button>
+            </div>
+          </td>
+          <td>
+            <div style="display:flex;gap:6px">
+              <button class="btn" onclick="toggleUserSaves(${u.id})">查看存档(${u.usedSlots})</button>
+              ${u.role !== 'admin' ? `<button class="btn btn-danger" onclick="toggleBan(${u.id}, ${!u.banned})">${u.banned ? '解封' : '封禁'}</button>` : ''}
+            </div>
+          </td>
+        </tr>
+        ${expandedUserId === u.id ? `<tr><td colspan="5"><div class="sub-saves" id="user-saves-box-${u.id}">正在加载存档...</div></td></tr>` : ''}
+      `).join('');
+      document.getElementById('users-table-wrap').innerHTML = `
+        <table>
+          <thead><tr><th>ID</th><th>玩家</th><th>已用/上限栏位</th><th>调整该玩家栏位上限</th><th>操作</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5">暂无玩家</td></tr>'}</tbody>
+        </table>`;
+      if (expandedUserId !== null) loadUserSaves(expandedUserId);
+    }
+
+    window.updateUserSlots = async (uid, useDefault) => {
+      try {
+        const val = Number(document.getElementById('u-slot-' + uid).value);
+        await api('/api/admin/users/' + uid, {
+          method: 'PUT',
+          body: JSON.stringify(useDefault ? { useDefaultSlots: true } : { maxSlots: val }),
+        });
+        showMsg('已更新玩家 #' + uid + ' 存储栏位上限');
+        await loadUsers();
+      } catch (e) { showMsg(e.message, true); }
+    };
+
+    window.toggleBan = async (uid, banned) => {
+      try {
+        await api('/api/admin/users/' + uid, { method: 'PUT', body: JSON.stringify({ banned }) });
+        showMsg(banned ? '已封禁该玩家' : '已解封该玩家');
+        await loadUsers();
+      } catch (e) { showMsg(e.message, true); }
+    };
+
+    window.toggleUserSaves = async (uid) => {
+      expandedUserId = expandedUserId === uid ? null : uid;
+      await loadUsers();
+    };
+
+    async function loadUserSaves(uid) {
+      const box = document.getElementById('user-saves-box-' + uid);
+      if (!box) return;
+      try {
+        const data = await api('/api/admin/users/' + uid + '/saves');
+        if (!data.slots.length) { box.innerHTML = '<small style="color:#8aa7c2">该玩家暂无服务器存档</small>'; return; }
+        box.innerHTML = data.slots.map(s => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.08)">
+            <div><strong>#${s.id} ${s.name}</strong> <span class="pill pill-user">${s.mode}</span> <small style="color:#94b3ce">${s.description || ''} · ${new Date(s.updatedAt).toLocaleString()}</small></div>
+            <button class="btn btn-danger" onclick="deleteSave(${s.id})">删除存档</button>
+          </div>
+        `).join('');
+      } catch (e) { box.textContent = e.message; }
+    }
+
+    window.deleteSave = async (slotId) => {
+      if (!confirm('确认删除该服务器存档 #' + slotId + '？')) return;
+      try {
+        await api('/api/admin/saves/' + slotId, { method: 'DELETE' });
+        showMsg('已删除存档 #' + slotId);
+        await loadAll();
+      } catch (e) { showMsg(e.message, true); }
+    };
+
+    document.getElementById('save-def-slots-btn').onclick = async () => {
+      try {
+        const v = Number(document.getElementById('def-max-slots').value);
+        await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ defaultMaxSlots: v }) });
+        showMsg('已保存全局默认栏位上限为 ' + v);
+        await loadAll();
+      } catch (e) { showMsg(e.message, true); }
+    };
+    document.getElementById('refresh-users-btn').onclick = loadUsers;
+
+    async function loadRooms() {
+      const data = await api('/api/admin/rooms');
+      const rows = data.rooms.map(r => `
+        <tr>
+          <td><code>${r.code}</code></td>
+          <td><strong>${r.name}</strong> ${r.hidden ? '<span class="pill pill-hidden">隐藏</span>' : '<span class="pill pill-ok">公开</span>'} ${r.hasPassword ? '🔒' : ''}</td>
+          <td>${r.mapId}</td>
+          <td>${r.hostName} vs ${r.guestName || '<small style="color:#8aa7c2">等待加入</small>'} (${r.playerCount}/${r.maxPlayers})</td>
+          <td><span class="pill pill-user">${r.status}</span></td>
+          <td>≤${r.limits.maxShipsPerFleet}舰 / ≤${Math.round(r.limits.maxTotalTons/1000)}kt</td>
+          <td><button class="btn btn-danger" onclick="closeRoom('${r.id}')">强制解散</button></td>
+        </tr>
+      `).join('');
+      document.getElementById('rooms-table-wrap').innerHTML = `
+        <table>
+          <thead><tr><th>房间码</th><th>房间名</th><th>地图</th><th>对阵双方</th><th>状态</th><th>单位限制</th><th>管理</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="7" style="color:#8aa7c2">当前暂无活跃 PVP 房间</td></tr>'}</tbody>
+        </table>`;
+    }
+    window.closeRoom = async (id) => {
+      try {
+        await api('/api/admin/rooms/' + id, { method: 'DELETE' });
+        showMsg('已强制关闭对战房间');
+        await loadAll();
+      } catch (e) { showMsg(e.message, true); }
+    };
+    document.getElementById('refresh-rooms-btn').onclick = loadRooms;
+
+    function renderPVPLimitsForm(lim) {
+      document.getElementById('pvp-max-ships').value = lim.maxShipsPerFleet;
+      document.getElementById('pvp-max-tons').value = lim.maxTotalTons;
+      const allowedSet = new Set(lim.allowedCategories || []);
+      document.getElementById('pvp-cats-grid').innerHTML = CATS.map(c => `
+        <div class="cat-item">
+          <label style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:700">
+            <input type="checkbox" data-cat-allow="${c.id}" ${allowedSet.has(c.id) ? 'checked' : ''} /> ${c.name}
+          </label>
+          <div style="display:flex;gap:6px;align-items:center;font-size:12px">
+            <span>上限:</span>
+            <input type="number" data-cat-max="${c.id}" min="0" max="20" value="${(lim.maxPerCategory && lim.maxPerCategory[c.id] !== undefined) ? lim.maxPerCategory[c.id] : 4}" style="width:62px;padding:4px 6px" />
+            <span>艘</span>
+          </div>
+        </div>
+      `).join('');
+
+      const allowedUnits = new Set(lim.allowedUnitTypes || EXTRA_UNITS.map(u => u.id));
+      const unitMaxMap = lim.maxPerUnitType || {};
+      document.getElementById('pvp-units-grid').innerHTML = EXTRA_UNITS.map(u => `
+        <div class="cat-item">
+          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:700">
+            <input type="checkbox" data-unit-allow="${u.id}" ${allowedUnits.has(u.id) ? 'checked' : ''} /> ${u.name}
+          </label>
+          <div style="display:flex;gap:6px;align-items:center;font-size:12px">
+            <span>上限:</span>
+            <input type="number" data-unit-max="${u.id}" min="0" max="${u.max}" value="${unitMaxMap[u.id] !== undefined ? unitMaxMap[u.id] : u.def}" style="width:62px;padding:4px 6px" />
+            <span>${u.unit}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    document.getElementById('save-pvp-limits-btn').onclick = async () => {
+      try {
+        const allowedCategories = [];
+        const maxPerCategory = {};
+        CATS.forEach(c => {
+          const chk = document.querySelector(`[data-cat-allow="${c.id}"]`);
+          const inp = document.querySelector(`[data-cat-max="${c.id}"]`);
+          if (chk && chk.checked) allowedCategories.push(c.id);
+          maxPerCategory[c.id] = Math.max(0, Number(inp ? inp.value : 0));
+        });
+        const allowedUnitTypes = [];
+        const maxPerUnitType = {};
+        EXTRA_UNITS.forEach(u => {
+          const chk = document.querySelector(`[data-unit-allow="${u.id}"]`);
+          const inp = document.querySelector(`[data-unit-max="${u.id}"]`);
+          if (chk && chk.checked) allowedUnitTypes.push(u.id);
+          maxPerUnitType[u.id] = Math.max(0, Number(inp ? inp.value : 0));
+        });
+        const pvpLimits = {
+          maxShipsPerFleet: Math.max(1, Number(document.getElementById('pvp-max-ships').value) || 8),
+          maxTotalTons: Math.max(5000, Number(document.getElementById('pvp-max-tons').value) || 320000),
+          allowedCategories,
+          maxPerCategory,
+          allowedShipIds: [],
+          allowedUnitTypes,
+          maxPerUnitType,
+        };
+        await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ pvpLimits }) });
+        showMsg('已保存服务器 PVP 全局单位上限（含两栖工事、火炮、陆战与航空限制）！');
+        await loadAll();
+      } catch (e) { showMsg(e.message, true); }
+    };
+
+    async function loadExports() {
+      const data = await api('/api/admin/exports');
+      const rows = data.exports.map(e => `
+        <tr>
+          <td><code style="color:#fde68a;font-weight:700">${e.code}</code></td>
+          <td><strong>${e.title}</strong></td>
+          <td>${e.authorName}</td>
+          <td><span class="pill pill-user">${e.mode}</span></td>
+          <td>${e.downloads}</td>
+          <td>${new Date(e.createdAt).toLocaleString()}</td>
+          <td><button class="btn btn-danger" onclick="deleteExport('${e.code}')">删除</button></td>
+        </tr>
+      `).join('');
+      document.getElementById('exports-table-wrap').innerHTML = `
+        <table>
+          <thead><tr><th>导出码</th><th>标题</th><th>作者</th><th>模式</th><th>导入次数</th><th>创建时间</th><th>操作</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="7" style="color:#8aa7c2">暂无导出码记录</td></tr>'}</tbody>
+        </table>`;
+    }
+    window.deleteExport = async (code) => {
+      try {
+        await api('/api/admin/exports/' + code, { method: 'DELETE' });
+        showMsg('已删除导出码 ' + code);
+        await loadAll();
+      } catch (e) { showMsg(e.message, true); }
+    };
+    document.getElementById('refresh-exports-btn').onclick = loadExports;
+
+    tryBoot();
+  </script>
+</body>
+</html>
