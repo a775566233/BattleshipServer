@@ -59,7 +59,7 @@ jobs:
             -o "${STAGE_DIR}/BattleshipServer${{ matrix.ext }}" .
           
           # 2. 复制指定文件或目录到同一打包目录（按需增删）
-          cp README.md LICENSE.txt "${STAGE_DIR}/"
+          cp README.md LICENSE "${STAGE_DIR}/"
           cp config.example.json "${STAGE_DIR}/"
           
           # 3. 打包成压缩包
