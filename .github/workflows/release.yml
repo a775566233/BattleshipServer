@@ -4,12 +4,18 @@ on:
   push:
     tags:
       - "v*" # 推送以 v 开头的 tag 时触发，例如 v1.0.0
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要打包/更新的目标 Tag（例如 v0.1.4；留空则使用当前分支最新 Tag）"
+        required: false
+        type: string
 
 permissions:
   contents: write # 允许创建 Release 并上传附件
 
 jobs:
-  build-and-release:
+  build:
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -17,21 +23,27 @@ jobs:
           - goos: linux
             goarch: amd64
             ext: ""
+            archive: tar.gz
           - goos: linux
             goarch: arm64
             ext: ""
+            archive: tar.gz
           - goos: darwin
             goarch: amd64
             ext: ""
+            archive: tar.gz
           - goos: darwin
             goarch: arm64
             ext: ""
+            archive: tar.gz
           - goos: windows
             goarch: amd64
             ext: ".exe"
+            archive: zip
           - goos: windows
             goarch: arm64
             ext: ".exe"
+            archive: zip
 
     steps:
       - name: Checkout code
@@ -43,36 +55,51 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build binary
+      - name: Build and archive
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
-        run:
-          |
+        run: |
           PKG_NAME="BattleshipServer-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}"
           STAGE_DIR="stage/${PKG_NAME}"
           mkdir -p "${STAGE_DIR}" release-assets
-          
-          # 1. 编译二进制到打包目录（Windows 保留 .exe，其他平台统一命名为 myapp）
+
+          # 1. 编译对应平台的二进制到独立打包目录
           go build -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
             -o "${STAGE_DIR}/BattleshipServer${{ matrix.ext }}" .
-          
-          # 2. 复制指定文件或目录到同一打包目录（按需增删）
-          cp README.md LICENSE "${STAGE_DIR}/"
-          cp config.example.json "${STAGE_DIR}/"
-          
-          # 3. 打包成压缩包
+
+          # 2. 复制指定文件到同一打包目录
+          cp README.md LICENSE config.example.json "${STAGE_DIR}/"
+
+          # 3. 按平台格式生成独立压缩包（Linux/macOS 为 .tar.gz，Windows 为 .zip）
           if [ "${{ matrix.archive }}" = "zip" ]; then
             (cd stage && zip -r "../release-assets/${PKG_NAME}.zip" "${PKG_NAME}")
           else
             tar -czf "release-assets/${PKG_NAME}.tar.gz" -C stage "${PKG_NAME}"
           fi
 
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pkg-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: release-assets/*
+          retention-days: 1
+
+  release:
+    needs: build # 等所有 6 个平台都打包完成后再统一发布
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          files: bin/*
+          files: release-assets/*
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
