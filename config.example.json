@@ -7,6 +7,19 @@
   "defaultAdminPass": "admin123",
   "defaultMaxSlots": 5,
   "corsOrigins": ["*"],
+  "email": {
+    "enabled": false,
+    "smtpHost": "smtp.qq.com",
+    "smtpPort": 465,
+    "smtpUser": "your_account@qq.com",
+    "smtpPass": "your_smtp_auth_code",
+    "fromName": "舰队对决 BattleshipServer",
+    "fromEmail": "your_account@qq.com",
+    "useSsl": true,
+    "codeTtlMin": 10,
+    "resendSec": 60,
+    "devEchoCode": true
+  },
   "_examples": {
     "sqlite": {
       "dbDriver": "sqlite",

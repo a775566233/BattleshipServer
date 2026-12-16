@@ -20,9 +20,10 @@ import (
 )
 
 var (
-	ErrNotFound     = errors.New("record not found")
-	ErrDuplicate    = errors.New("duplicate record")
-	ErrSlotLimitHit = errors.New("save slot limit reached")
+	ErrNotFound       = errors.New("record not found")
+	ErrDuplicate      = errors.New("duplicate record")
+	ErrDuplicateEmail = errors.New("duplicate email")
+	ErrSlotLimitHit   = errors.New("save slot limit reached")
 )
 
 type Store struct {
@@ -109,12 +110,25 @@ func (s *Store) migrate() error {
 			`CREATE TABLE IF NOT EXISTS users (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				username TEXT NOT NULL UNIQUE,
+				email TEXT NULL,
+				email_verified INTEGER NOT NULL DEFAULT 0,
 				password_hash TEXT NOT NULL,
 				role TEXT NOT NULL DEFAULT 'user',
 				max_slots INTEGER NULL,
 				banned INTEGER NOT NULL DEFAULT 0,
 				created_at DATETIME NOT NULL
 			);`,
+			`CREATE TABLE IF NOT EXISTS email_verifications (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				email TEXT NOT NULL,
+				purpose TEXT NOT NULL,
+				code_hash TEXT NOT NULL,
+				attempts INTEGER NOT NULL DEFAULT 0,
+				used INTEGER NOT NULL DEFAULT 0,
+				expires_at DATETIME NOT NULL,
+				created_at DATETIME NOT NULL
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_email_verif_lookup ON email_verifications(email, purpose, created_at);`,
 			`CREATE TABLE IF NOT EXISTS server_settings (
 				setting_key TEXT PRIMARY KEY,
 				setting_val TEXT NOT NULL
@@ -146,11 +160,24 @@ func (s *Store) migrate() error {
 			`CREATE TABLE IF NOT EXISTS users (
 				id BIGINT AUTO_INCREMENT PRIMARY KEY,
 				username VARCHAR(64) NOT NULL UNIQUE,
+				email VARCHAR(191) NULL,
+				email_verified TINYINT(1) NOT NULL DEFAULT 0,
 				password_hash VARCHAR(255) NOT NULL,
 				role VARCHAR(16) NOT NULL DEFAULT 'user',
 				max_slots INT NULL,
 				banned TINYINT(1) NOT NULL DEFAULT 0,
 				created_at DATETIME NOT NULL
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+			`CREATE TABLE IF NOT EXISTS email_verifications (
+				id BIGINT AUTO_INCREMENT PRIMARY KEY,
+				email VARCHAR(191) NOT NULL,
+				purpose VARCHAR(32) NOT NULL,
+				code_hash VARCHAR(128) NOT NULL,
+				attempts INT NOT NULL DEFAULT 0,
+				used TINYINT(1) NOT NULL DEFAULT 0,
+				expires_at DATETIME NOT NULL,
+				created_at DATETIME NOT NULL,
+				INDEX idx_email_verif_lookup (email, purpose, created_at)
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 			`CREATE TABLE IF NOT EXISTS server_settings (
 				setting_key VARCHAR(64) PRIMARY KEY,
@@ -184,12 +211,25 @@ func (s *Store) migrate() error {
 			`CREATE TABLE IF NOT EXISTS users (
 				id BIGSERIAL PRIMARY KEY,
 				username VARCHAR(64) NOT NULL UNIQUE,
+				email VARCHAR(191) NULL,
+				email_verified BOOLEAN NOT NULL DEFAULT FALSE,
 				password_hash VARCHAR(255) NOT NULL,
 				role VARCHAR(16) NOT NULL DEFAULT 'user',
 				max_slots INT NULL,
 				banned BOOLEAN NOT NULL DEFAULT FALSE,
 				created_at TIMESTAMPTZ NOT NULL
 			);`,
+			`CREATE TABLE IF NOT EXISTS email_verifications (
+				id BIGSERIAL PRIMARY KEY,
+				email VARCHAR(191) NOT NULL,
+				purpose VARCHAR(32) NOT NULL,
+				code_hash VARCHAR(128) NOT NULL,
+				attempts INT NOT NULL DEFAULT 0,
+				used BOOLEAN NOT NULL DEFAULT FALSE,
+				expires_at TIMESTAMPTZ NOT NULL,
+				created_at TIMESTAMPTZ NOT NULL
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_email_verif_lookup ON email_verifications(email, purpose, created_at);`,
 			`CREATE TABLE IF NOT EXISTS server_settings (
 				setting_key VARCHAR(64) PRIMARY KEY,
 				setting_val TEXT NOT NULL
@@ -222,6 +262,88 @@ func (s *Store) migrate() error {
 		if _, err := s.SQL.Exec(stmt); err != nil {
 			return fmt.Errorf("exec migration: %w", err)
 		}
+	}
+	if err := s.migrateUserEmailColumns(); err != nil {
+		return fmt.Errorf("migrate user email columns: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) migrateUserEmailColumns() error {
+	switch s.Driver {
+	case "sqlite":
+		rows, err := s.SQL.Query(`PRAGMA table_info(users)`)
+		if err != nil {
+			return err
+		}
+		cols := map[string]bool{}
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notnull int
+			var dflt any
+			var pk int
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil {
+				cols[strings.ToLower(name)] = true
+			}
+		}
+		_ = rows.Close()
+		if !cols["email"] {
+			if _, err := s.SQL.Exec(`ALTER TABLE users ADD COLUMN email TEXT NULL`); err != nil {
+				return err
+			}
+		}
+		if !cols["email_verified"] {
+			if _, err := s.SQL.Exec(`ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0`); err != nil {
+				return err
+			}
+		}
+		_, err = s.SQL.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email) WHERE email IS NOT NULL AND email <> ''`)
+		return err
+
+	case "mysql":
+		rows, err := s.SQL.Query(`SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'`)
+		if err != nil {
+			return err
+		}
+		cols := map[string]bool{}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err == nil {
+				cols[strings.ToLower(name)] = true
+			}
+		}
+		_ = rows.Close()
+		if !cols["email"] {
+			if _, err := s.SQL.Exec(`ALTER TABLE users ADD COLUMN email VARCHAR(191) NULL`); err != nil {
+				return err
+			}
+		}
+		if !cols["email_verified"] {
+			if _, err := s.SQL.Exec(`ALTER TABLE users ADD COLUMN email_verified TINYINT(1) NOT NULL DEFAULT 0`); err != nil {
+				return err
+			}
+		}
+		var idxCount int
+		_ = s.SQL.QueryRow(`SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'idx_users_email_unique'`).Scan(&idxCount)
+		if idxCount == 0 {
+			if _, err := s.SQL.Exec(`CREATE UNIQUE INDEX idx_users_email_unique ON users(email)`); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "postgres":
+		for _, q := range []string{
+			`ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(191) NULL`,
+			`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE`,
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email) WHERE email IS NOT NULL AND email <> ''`,
+		} {
+			if _, err := s.SQL.Exec(q); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	return nil
 }
@@ -332,27 +454,71 @@ func (s *Store) SetPVPLimits(lim models.PVPLimits) error {
 	return s.SetSetting("pvp_limits", string(b))
 }
 
+func (s *Store) GetEmailConfig(fallback models.EmailConfig) models.EmailConfig {
+	val, err := s.GetSetting("email_config")
+	if err != nil {
+		return fallback.Normalize()
+	}
+	var cfg models.EmailConfig
+	if err := json.Unmarshal([]byte(val), &cfg); err != nil {
+		return fallback.Normalize()
+	}
+	return cfg.Normalize()
+}
+
+func (s *Store) SetEmailConfig(cfg models.EmailConfig) error {
+	b, err := json.Marshal(cfg.Normalize())
+	if err != nil {
+		return err
+	}
+	return s.SetSetting("email_config", string(b))
+}
+
 func (s *Store) CreateUser(username, passwordHash, role string) (*models.User, error) {
+	return s.CreateUserWithEmail(username, "", passwordHash, role, false)
+}
+
+func (s *Store) CreateUserWithEmail(username, email, passwordHash, role string, emailVerified bool) (*models.User, error) {
 	now := time.Now().UTC()
+	normEmail := strings.ToLower(strings.TrimSpace(email))
+	var emailArg sql.NullString
+	if normEmail != "" {
+		emailArg = sql.NullString{String: normEmail, Valid: true}
+	}
+	var verArg any = 0
+	if s.Driver == "postgres" {
+		verArg = emailVerified
+	} else if emailVerified {
+		verArg = 1
+	}
+
 	var id int64
 	if s.Driver == "postgres" {
 		err := s.SQL.QueryRow(
-			s.rebind(`INSERT INTO users (username, password_hash, role, banned, created_at) VALUES (?, ?, ?, FALSE, ?) RETURNING id`),
-			username, passwordHash, role, now,
+			s.rebind(`INSERT INTO users (username, email, email_verified, password_hash, role, banned, created_at) VALUES (?, ?, ?, ?, ?, FALSE, ?) RETURNING id`),
+			username, emailArg, verArg, passwordHash, role, now,
 		).Scan(&id)
 		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+			lower := strings.ToLower(err.Error())
+			if strings.Contains(lower, "email") && (strings.Contains(lower, "unique") || strings.Contains(lower, "duplicate")) {
+				return nil, ErrDuplicateEmail
+			}
+			if strings.Contains(lower, "unique") || strings.Contains(lower, "duplicate") {
 				return nil, ErrDuplicate
 			}
 			return nil, err
 		}
 	} else {
 		res, err := s.SQL.Exec(
-			s.rebind(`INSERT INTO users (username, password_hash, role, banned, created_at) VALUES (?, ?, ?, 0, ?)`),
-			username, passwordHash, role, now,
+			s.rebind(`INSERT INTO users (username, email, email_verified, password_hash, role, banned, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)`),
+			username, emailArg, verArg, passwordHash, role, now,
 		)
 		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+			lower := strings.ToLower(err.Error())
+			if strings.Contains(lower, "email") && (strings.Contains(lower, "unique") || strings.Contains(lower, "duplicate")) {
+				return nil, ErrDuplicateEmail
+			}
+			if strings.Contains(lower, "unique") || strings.Contains(lower, "duplicate") {
 				return nil, ErrDuplicate
 			}
 			return nil, err
@@ -364,15 +530,21 @@ func (s *Store) CreateUser(username, passwordHash, role string) (*models.User, e
 
 func (s *Store) scanUser(row interface{ Scan(dest ...any) error }) (*models.User, error) {
 	u := &models.User{}
+	var emailNull sql.NullString
+	var emailVerRaw any
 	var maxSlots sql.NullInt64
 	var bannedRaw any
 	var createdRaw any
-	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &maxSlots, &bannedRaw, &createdRaw); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &emailNull, &emailVerRaw, &u.PasswordHash, &u.Role, &maxSlots, &bannedRaw, &createdRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
+	if emailNull.Valid {
+		u.Email = emailNull.String
+	}
+	u.EmailVerified = toBool(emailVerRaw)
 	if maxSlots.Valid {
 		v := int(maxSlots.Int64)
 		u.MaxSlots = &v
@@ -391,18 +563,105 @@ func (s *Store) scanUser(row interface{ Scan(dest ...any) error }) (*models.User
 
 func (s *Store) GetUserByUsername(username string) (*models.User, error) {
 	row := s.SQL.QueryRow(
-		s.rebind(`SELECT id, username, password_hash, role, max_slots, banned, created_at FROM users WHERE username = ?`),
+		s.rebind(`SELECT id, username, email, email_verified, password_hash, role, max_slots, banned, created_at FROM users WHERE username = ?`),
 		username,
 	)
 	return s.scanUser(row)
 }
 
+func (s *Store) GetUserByEmail(email string) (*models.User, error) {
+	norm := strings.ToLower(strings.TrimSpace(email))
+	if norm == "" {
+		return nil, ErrNotFound
+	}
+	row := s.SQL.QueryRow(
+		s.rebind(`SELECT id, username, email, email_verified, password_hash, role, max_slots, banned, created_at FROM users WHERE email = ?`),
+		norm,
+	)
+	return s.scanUser(row)
+}
+
+func (s *Store) GetUserByUsernameOrEmail(identifier string) (*models.User, error) {
+	ident := strings.TrimSpace(identifier)
+	if ident == "" {
+		return nil, ErrNotFound
+	}
+	u, err := s.GetUserByUsername(ident)
+	if err == nil {
+		return u, nil
+	}
+	if strings.Contains(ident, "@") {
+		return s.GetUserByEmail(ident)
+	}
+	return nil, err
+}
+
 func (s *Store) GetUserByID(id int64) (*models.User, error) {
 	row := s.SQL.QueryRow(
-		s.rebind(`SELECT id, username, password_hash, role, max_slots, banned, created_at FROM users WHERE id = ?`),
+		s.rebind(`SELECT id, username, email, email_verified, password_hash, role, max_slots, banned, created_at FROM users WHERE id = ?`),
 		id,
 	)
 	return s.scanUser(row)
+}
+
+func (s *Store) UpdateUserPassword(userID int64, passwordHash string) error {
+	res, err := s.SQL.Exec(s.rebind(`UPDATE users SET password_hash = ? WHERE id = ?`), passwordHash, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) CreateEmailVerification(email, purpose, codeHash string, expiresAt time.Time) error {
+	now := time.Now().UTC()
+	norm := strings.ToLower(strings.TrimSpace(email))
+	var usedArg any = 0
+	if s.Driver == "postgres" {
+		usedArg = false
+	}
+	_, err := s.SQL.Exec(
+		s.rebind(`INSERT INTO email_verifications (email, purpose, code_hash, attempts, used, expires_at, created_at) VALUES (?, ?, ?, 0, ?, ?, ?)`),
+		norm, purpose, codeHash, usedArg, expiresAt.UTC(), now,
+	)
+	return err
+}
+
+func (s *Store) GetLatestEmailVerification(email, purpose string) (*models.EmailVerification, error) {
+	norm := strings.ToLower(strings.TrimSpace(email))
+	row := s.SQL.QueryRow(
+		s.rebind(`SELECT id, email, purpose, code_hash, attempts, used, expires_at, created_at FROM email_verifications WHERE email = ? AND purpose = ? ORDER BY id DESC LIMIT 1`),
+		norm, purpose,
+	)
+	v := &models.EmailVerification{}
+	var usedRaw, expRaw, createdRaw any
+	if err := row.Scan(&v.ID, &v.Email, &v.Purpose, &v.CodeHash, &v.Attempts, &usedRaw, &expRaw, &createdRaw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	v.Used = toBool(usedRaw)
+	v.ExpiresAt = toTime(expRaw)
+	v.CreatedAt = toTime(createdRaw)
+	return v, nil
+}
+
+func (s *Store) IncrementVerificationAttempts(id int64) error {
+	_, err := s.SQL.Exec(s.rebind(`UPDATE email_verifications SET attempts = attempts + 1 WHERE id = ?`), id)
+	return err
+}
+
+func (s *Store) MarkVerificationUsed(id int64) error {
+	var usedArg any = 1
+	if s.Driver == "postgres" {
+		usedArg = true
+	}
+	_, err := s.SQL.Exec(s.rebind(`UPDATE email_verifications SET used = ? WHERE id = ?`), usedArg, id)
+	return err
 }
 
 func (s *Store) ListUsers(query string) ([]*models.User, error) {
@@ -414,11 +673,11 @@ func (s *Store) ListUsers(query string) ([]*models.User, error) {
 	if strings.TrimSpace(query) != "" {
 		like := "%" + strings.TrimSpace(query) + "%"
 		rows, err = s.SQL.Query(
-			s.rebind(`SELECT id, username, password_hash, role, max_slots, banned, created_at FROM users WHERE username LIKE ? ORDER BY id ASC`),
-			like,
+			s.rebind(`SELECT id, username, email, email_verified, password_hash, role, max_slots, banned, created_at FROM users WHERE username LIKE ? OR COALESCE(email, '') LIKE ? ORDER BY id ASC`),
+			like, like,
 		)
 	} else {
-		rows, err = s.SQL.Query(`SELECT id, username, password_hash, role, max_slots, banned, created_at FROM users ORDER BY id ASC`)
+		rows, err = s.SQL.Query(`SELECT id, username, email, email_verified, password_hash, role, max_slots, banned, created_at FROM users ORDER BY id ASC`)
 	}
 	if err != nil {
 		return nil, err
@@ -427,12 +686,18 @@ func (s *Store) ListUsers(query string) ([]*models.User, error) {
 	out := make([]*models.User, 0)
 	for rows.Next() {
 		u := &models.User{}
+		var emailNull sql.NullString
+		var emailVerRaw any
 		var maxSlots sql.NullInt64
 		var bannedRaw, createdRaw any
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &maxSlots, &bannedRaw, &createdRaw); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &emailNull, &emailVerRaw, &u.PasswordHash, &u.Role, &maxSlots, &bannedRaw, &createdRaw); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
+		if emailNull.Valid {
+			u.Email = emailNull.String
+		}
+		u.EmailVerified = toBool(emailVerRaw)
 		if maxSlots.Valid {
 			v := int(maxSlots.Int64)
 			u.MaxSlots = &v

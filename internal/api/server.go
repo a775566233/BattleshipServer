@@ -42,9 +42,12 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/pvp/limits", s.handleGetPVPLimits)
 
-	// Auth
+	// Auth (Email Verification Registration + Login + Email Password Reset)
+	mux.HandleFunc("/api/auth/register/send-code", s.handleSendRegisterCode)
 	mux.HandleFunc("/api/auth/register", s.handleRegister)
 	mux.HandleFunc("/api/auth/login", s.handleLogin)
+	mux.HandleFunc("/api/auth/password/send-code", s.handleSendPasswordResetCode)
+	mux.HandleFunc("/api/auth/password/reset", s.handleResetPassword)
 	mux.HandleFunc("/api/auth/me", s.requireAuth(s.handleMe))
 
 	// Cloud Save Slots (Registered Users Only; guests use localStorage!)
@@ -64,6 +67,7 @@ func (s *Server) Routes() http.Handler {
 	// Admin APIs (Admin Role Required)
 	mux.HandleFunc("/api/admin/dashboard", s.requireAdmin(s.handleAdminDashboard))
 	mux.HandleFunc("/api/admin/settings", s.requireAdmin(s.handleAdminSettings))
+	mux.HandleFunc("/api/admin/email/test", s.requireAdmin(s.handleAdminTestEmail))
 	mux.HandleFunc("/api/admin/users", s.requireAdmin(s.handleAdminUsers))
 	mux.HandleFunc("/api/admin/users/", s.requireAdmin(s.handleAdminUserItem))
 	mux.HandleFunc("/api/admin/saves/", s.requireAdmin(s.handleAdminDeleteSave))
@@ -99,10 +103,12 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	emailCfg := s.Store.GetEmailConfig(s.Cfg.Email)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"dbDriver": s.Store.Driver,
-		"rooms":    s.Rooms.Count(),
+		"ok":           true,
+		"dbDriver":     s.Store.Driver,
+		"rooms":        s.Rooms.Count(),
+		"emailEnabled": emailCfg.Enabled && strings.TrimSpace(emailCfg.SMTPHost) != "",
 	})
 }
 

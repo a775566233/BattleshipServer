@@ -5,6 +5,8 @@ import "time"
 type User struct {
 	ID             int64     `json:"id"`
 	Username       string    `json:"username"`
+	Email          string    `json:"email"`
+	EmailVerified  bool      `json:"emailVerified"`
 	PasswordHash   string    `json:"-"`
 	Role           string    `json:"role"` // "user" | "admin"
 	MaxSlots       *int      `json:"maxSlots"`
@@ -12,6 +14,101 @@ type User struct {
 	UsedSlots      int       `json:"usedSlots"`
 	Banned         bool      `json:"banned"`
 	CreatedAt      time.Time `json:"createdAt"`
+}
+
+type EmailVerification struct {
+	ID        int64     `json:"id"`
+	Email     string    `json:"email"`
+	Purpose   string    `json:"purpose"` // "register" | "reset_password"
+	CodeHash  string    `json:"-"`
+	Attempts  int       `json:"attempts"`
+	Used      bool      `json:"used"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type EmailConfig struct {
+	Enabled     bool   `json:"enabled"`
+	SMTPHost    string `json:"smtpHost"`
+	SMTPPort    int    `json:"smtpPort"`
+	SMTPUser    string `json:"smtpUser"`
+	SMTPPass    string `json:"smtpPass,omitempty"`
+	FromName    string `json:"fromName"`
+	FromEmail   string `json:"fromEmail"`
+	UseSSL      bool   `json:"useSsl"`
+	CodeTTLMin  int    `json:"codeTtlMin"`
+	ResendSec   int    `json:"resendSec"`
+	DevEchoCode bool   `json:"devEchoCode"`
+}
+
+type EmailConfigPublic struct {
+	Enabled     bool   `json:"enabled"`
+	SMTPHost    string `json:"smtpHost"`
+	SMTPPort    int    `json:"smtpPort"`
+	SMTPUser    string `json:"smtpUser"`
+	HasSMTPPass bool   `json:"hasSmtpPass"`
+	FromName    string `json:"fromName"`
+	FromEmail   string `json:"fromEmail"`
+	UseSSL      bool   `json:"useSsl"`
+	CodeTTLMin  int    `json:"codeTtlMin"`
+	ResendSec   int    `json:"resendSec"`
+	DevEchoCode bool   `json:"devEchoCode"`
+}
+
+func DefaultEmailConfig() EmailConfig {
+	return EmailConfig{
+		Enabled:     false,
+		SMTPHost:    "",
+		SMTPPort:    465,
+		SMTPUser:    "",
+		SMTPPass:    "",
+		FromName:    "舰队对决 BattleshipServer",
+		FromEmail:   "",
+		UseSSL:      true,
+		CodeTTLMin:  10,
+		ResendSec:   60,
+		DevEchoCode: true,
+	}
+}
+
+func (c EmailConfig) Normalize() EmailConfig {
+	def := DefaultEmailConfig()
+	if c.SMTPPort <= 0 {
+		c.SMTPPort = def.SMTPPort
+	}
+	if c.FromName == "" {
+		c.FromName = def.FromName
+	}
+	if c.CodeTTLMin < 1 {
+		c.CodeTTLMin = def.CodeTTLMin
+	}
+	if c.CodeTTLMin > 60 {
+		c.CodeTTLMin = 60
+	}
+	if c.ResendSec < 5 {
+		c.ResendSec = def.ResendSec
+	}
+	if c.ResendSec > 600 {
+		c.ResendSec = 600
+	}
+	return c
+}
+
+func (c EmailConfig) ToPublic() EmailConfigPublic {
+	c = c.Normalize()
+	return EmailConfigPublic{
+		Enabled:     c.Enabled,
+		SMTPHost:    c.SMTPHost,
+		SMTPPort:    c.SMTPPort,
+		SMTPUser:    c.SMTPUser,
+		HasSMTPPass: c.SMTPPass != "",
+		FromName:    c.FromName,
+		FromEmail:   c.FromEmail,
+		UseSSL:      c.UseSSL,
+		CodeTTLMin:  c.CodeTTLMin,
+		ResendSec:   c.ResendSec,
+		DevEchoCode: c.DevEchoCode,
+	}
 }
 
 type SaveSlot struct {
