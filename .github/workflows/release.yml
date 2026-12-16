@@ -15,7 +15,51 @@ permissions:
   contents: write # 允许创建 Release 并上传附件
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      ref: ${{ steps.resolve.outputs.ref }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve target tag and ref
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${INPUT_TAG#"${INPUT_TAG%%[![:space:]]*}"}"
+          TAG="${TAG%"${TAG##*[![:space:]]}"}"
+
+          if [[ "${EVENT_NAME}" == "push" || ( -z "${TAG}" && "${REF_TYPE}" == "tag" ) ]]; then
+            TAG="${REF_NAME}"
+          elif [[ -z "${TAG}" ]]; then
+            TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+            if [[ -z "${TAG}" ]]; then
+              echo "::error::当前分支未找到任何 Tag，请先创建 Tag 或在 tag 参数中手动指定。"
+              exit 1
+            fi
+          fi
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            CHECKOUT_REF="refs/tags/${TAG}"
+          else
+            CHECKOUT_REF="${EVENT_SHA}"
+          fi
+
+          echo "Resolved tag=${TAG}, ref=${CHECKOUT_REF}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "ref=${CHECKOUT_REF}" >> "${GITHUB_OUTPUT}"
+
   build:
+    needs: prepare
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -48,6 +92,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -60,13 +106,14 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          PKG_NAME="BattleshipServer-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          PKG_NAME="BattleshipServer-${RELEASE_TAG}-${{ matrix.goos }}-${{ matrix.goarch }}"
           STAGE_DIR="stage/${PKG_NAME}"
           mkdir -p "${STAGE_DIR}" release-assets
 
           # 1. 编译对应平台的二进制到独立打包目录
-          go build -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
+          go build -ldflags="-s -w -X main.version=${RELEASE_TAG}" \
             -o "${STAGE_DIR}/BattleshipServer${{ matrix.ext }}" .
 
           # 2. 复制指定文件到同一打包目录
@@ -87,7 +134,7 @@ jobs:
           retention-days: 1
 
   release:
-    needs: build # 等所有 6 个平台都打包完成后再统一发布
+    needs: [prepare, build] # 等所有 6 个平台都打包完成后再统一发布
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform packages
@@ -99,6 +146,7 @@ jobs:
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
           files: release-assets/*
           generate_release_notes: true
         env:
