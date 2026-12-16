@@ -56,7 +56,7 @@ jobs:
           
           # 1. 编译二进制到打包目录（Windows 保留 .exe，其他平台统一命名为 myapp）
           go build -ldflags="-s -w -X main.version=${{ github.ref_name }}" \
-            -o "${STAGE_DIR}/myapp${{ matrix.ext }}" .
+            -o "${STAGE_DIR}/BattleshipServer${{ matrix.ext }}" .
           
           # 2. 复制指定文件或目录到同一打包目录（按需增删）
           cp README.md LICENSE "${STAGE_DIR}/"
