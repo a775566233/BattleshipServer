@@ -45,38 +45,45 @@ func (p *PlayerSlot) sendJSON(v any) {
 }
 
 type BattleRoom struct {
-	ID          string `json:"id"`
-	Code        string `json:"code"`
-	Name        string `json:"name"`
-	MapID       string `json:"mapId"`
-	HasPassword bool   `json:"hasPassword"`
-	password    string
-	Hidden      bool             `json:"hidden"`
-	Status      string           `json:"status"` // "waiting" | "deploying" | "playing" | "finished"
-	HostUserID  int64            `json:"hostUserId"`
-	HostName    string           `json:"hostName"`
-	Limits      models.PVPLimits `json:"limits"`
-	TeamA       *PlayerSlot      `json:"teamA"`
-	TeamB       *PlayerSlot      `json:"teamB"`
-	BattleSeed  int64            `json:"battleSeed"`
-	CreatedAt   time.Time        `json:"createdAt"`
-	mu          sync.RWMutex
+	ID            string `json:"id"`
+	Code          string `json:"code"`
+	Name          string `json:"name"`
+	MapID         string `json:"mapId"`
+	CustomMapName string `json:"customMapName,omitempty"`
+	CustomMapJSON string `json:"customMapJson,omitempty"`
+	PresetName    string `json:"presetName,omitempty"`
+	PresetJSON    string `json:"presetJson,omitempty"`
+	HasPassword   bool   `json:"hasPassword"`
+	password      string
+	Hidden        bool             `json:"hidden"`
+	Status        string           `json:"status"` // "waiting" | "deploying" | "playing" | "finished"
+	HostUserID    int64            `json:"hostUserId"`
+	HostName      string           `json:"hostName"`
+	Limits        models.PVPLimits `json:"limits"`
+	TeamA         *PlayerSlot      `json:"teamA"`
+	TeamB         *PlayerSlot      `json:"teamB"`
+	BattleSeed    int64            `json:"battleSeed"`
+	CreatedAt     time.Time        `json:"createdAt"`
+	mu            sync.RWMutex
 }
 
 type RoomSummary struct {
-	ID          string           `json:"id"`
-	Code        string           `json:"code"`
-	Name        string           `json:"name"`
-	MapID       string           `json:"mapId"`
-	HasPassword bool             `json:"hasPassword"`
-	Hidden      bool             `json:"hidden"`
-	Status      string           `json:"status"`
-	HostName    string           `json:"hostName"`
-	GuestName   string           `json:"guestName,omitempty"`
-	PlayerCount int              `json:"playerCount"`
-	MaxPlayers  int              `json:"maxPlayers"`
-	Limits      models.PVPLimits `json:"limits"`
-	CreatedAt   time.Time        `json:"createdAt"`
+	ID            string           `json:"id"`
+	Code          string           `json:"code"`
+	Name          string           `json:"name"`
+	MapID         string           `json:"mapId"`
+	HasCustomMap  bool             `json:"hasCustomMap,omitempty"`
+	CustomMapName string           `json:"customMapName,omitempty"`
+	PresetName    string           `json:"presetName,omitempty"`
+	HasPassword   bool             `json:"hasPassword"`
+	Hidden        bool             `json:"hidden"`
+	Status        string           `json:"status"`
+	HostName      string           `json:"hostName"`
+	GuestName     string           `json:"guestName,omitempty"`
+	PlayerCount   int              `json:"playerCount"`
+	MaxPlayers    int              `json:"maxPlayers"`
+	Limits        models.PVPLimits `json:"limits"`
+	CreatedAt     time.Time        `json:"createdAt"`
 }
 
 func (r *BattleRoom) Summary() RoomSummary {
@@ -92,37 +99,50 @@ func (r *BattleRoom) Summary() RoomSummary {
 		guestName = r.TeamB.Username
 	}
 	return RoomSummary{
-		ID:          r.ID,
-		Code:        r.Code,
-		Name:        r.Name,
-		MapID:       r.MapID,
-		HasPassword: r.HasPassword,
-		Hidden:      r.Hidden,
-		Status:      r.Status,
-		HostName:    r.HostName,
-		GuestName:   guestName,
-		PlayerCount: cnt,
-		MaxPlayers:  2,
-		Limits:      r.Limits,
-		CreatedAt:   r.CreatedAt,
+		ID:            r.ID,
+		Code:          r.Code,
+		Name:          r.Name,
+		MapID:         r.MapID,
+		HasCustomMap:  r.CustomMapJSON != "",
+		CustomMapName: r.CustomMapName,
+		PresetName:    r.PresetName,
+		HasPassword:   r.HasPassword,
+		Hidden:        r.Hidden,
+		Status:        r.Status,
+		HostName:      r.HostName,
+		GuestName:     guestName,
+		PlayerCount:   cnt,
+		MaxPlayers:    2,
+		Limits:        r.Limits,
+		CreatedAt:     r.CreatedAt,
 	}
 }
 
 func (r *BattleRoom) StateSnapshotLocked() map[string]any {
-	return map[string]any{
-		"type":       "room_state",
-		"id":         r.ID,
-		"code":       r.Code,
-		"name":       r.Name,
-		"mapId":      r.MapID,
-		"hidden":     r.Hidden,
-		"status":     r.Status,
-		"hostUserId": r.HostUserID,
-		"limits":     r.Limits,
-		"teamA":      r.TeamA,
-		"teamB":      r.TeamB,
-		"battleSeed": r.BattleSeed,
+	snap := map[string]any{
+		"type":          "room_state",
+		"id":            r.ID,
+		"code":          r.Code,
+		"name":          r.Name,
+		"mapId":         r.MapID,
+		"hasCustomMap":  r.CustomMapJSON != "",
+		"customMapName": r.CustomMapName,
+		"presetName":    r.PresetName,
+		"hidden":        r.Hidden,
+		"status":        r.Status,
+		"hostUserId":    r.HostUserID,
+		"limits":        r.Limits,
+		"teamA":         r.TeamA,
+		"teamB":         r.TeamB,
+		"battleSeed":    r.BattleSeed,
 	}
+	if r.CustomMapJSON != "" {
+		snap["customMapJson"] = r.CustomMapJSON
+	}
+	if r.PresetJSON != "" {
+		snap["presetJson"] = r.PresetJSON
+	}
+	return snap
 }
 
 func (r *BattleRoom) broadcastLocked(msg any) {
@@ -160,7 +180,7 @@ func randomCode(prefix string, length int) string {
 
 func (m *Manager) CreateRoom(
 	hostID int64,
-	hostName, name, mapID, password string,
+	hostName, name, mapID, customMapName, customMapJSON, presetName, presetJSON, password string,
 	hidden bool,
 	serverLimits models.PVPLimits,
 	hostLimits *models.PVPLimits,
@@ -183,17 +203,21 @@ func (m *Manager) CreateRoom(
 	effLimits := models.ClampHostLimits(serverLimits, hostLimits)
 
 	rm := &BattleRoom{
-		ID:          id,
-		Code:        code,
-		Name:        strings.TrimSpace(name),
-		MapID:       mapID,
-		HasPassword: strings.TrimSpace(password) != "",
-		password:    strings.TrimSpace(password),
-		Hidden:      hidden,
-		Status:      "waiting",
-		HostUserID:  hostID,
-		HostName:    hostName,
-		Limits:      effLimits,
+		ID:            id,
+		Code:          code,
+		Name:          strings.TrimSpace(name),
+		MapID:         mapID,
+		CustomMapName: strings.TrimSpace(customMapName),
+		CustomMapJSON: strings.TrimSpace(customMapJSON),
+		PresetName:    strings.TrimSpace(presetName),
+		PresetJSON:    strings.TrimSpace(presetJSON),
+		HasPassword:   strings.TrimSpace(password) != "",
+		password:      strings.TrimSpace(password),
+		Hidden:        hidden,
+		Status:        "waiting",
+		HostUserID:    hostID,
+		HostName:      hostName,
+		Limits:        effLimits,
 		TeamA: &PlayerSlot{
 			UserID:   hostID,
 			Username: hostName,
@@ -344,6 +368,7 @@ type wsEnvelope struct {
 }
 
 func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
+	conn.SetReadLimit(2 << 20)
 	rm.mu.Lock()
 	var seat *PlayerSlot
 	if rm.TeamA != nil && rm.TeamA.UserID == userID {
@@ -429,15 +454,24 @@ func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
 			if rm.TeamA != nil && rm.TeamB != nil && rm.TeamA.DeployReady && rm.TeamB.DeployReady {
 				rm.Status = "playing"
 				rm.BattleSeed = time.Now().UnixNano() % 100000000
-				rm.broadcastLocked(map[string]any{
+				startMsg := map[string]any{
 					"type":             "battle_start",
 					"mapId":            rm.MapID,
+					"customMapName":    rm.CustomMapName,
+					"presetName":       rm.PresetName,
 					"battleSeed":       rm.BattleSeed,
 					"teamARoster":      rm.TeamA.Roster,
 					"teamBRoster":      rm.TeamB.Roster,
 					"teamADeployments": rm.TeamA.Deployments,
 					"teamBDeployments": rm.TeamB.Deployments,
-				})
+				}
+				if rm.CustomMapJSON != "" {
+					startMsg["customMapJson"] = rm.CustomMapJSON
+				}
+				if rm.PresetJSON != "" {
+					startMsg["presetJson"] = rm.PresetJSON
+				}
+				rm.broadcastLocked(startMsg)
 			}
 			rm.broadcastLocked(rm.StateSnapshotLocked())
 

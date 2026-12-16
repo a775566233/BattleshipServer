@@ -580,7 +580,7 @@
         <tr>
           <td><code>${r.code}</code></td>
           <td><strong>${r.name}</strong> ${r.hidden ? '<span class="pill pill-hidden">隐藏</span>' : '<span class="pill pill-ok">公开</span>'} ${r.hasPassword ? '🔒' : ''}</td>
-          <td>${r.mapId}</td>
+          <td>${r.hasCustomMap ? '🛠 ' + escHtml(r.customMapName || '自定义地图') : escHtml(r.mapId)}</td>
           <td>${r.hostName} vs ${r.guestName || '<small style="color:#8aa7c2">等待加入</small>'} (${r.playerCount}/${r.maxPlayers})</td>
           <td><span class="pill pill-user">${r.status}</span></td>
           <td>≤${r.limits.maxShipsPerFleet}舰 / ≤${Math.round(r.limits.maxTotalTons/1000)}kt</td>

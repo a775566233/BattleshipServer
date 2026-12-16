@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -16,11 +17,15 @@ var wsUpgrader = websocket.Upgrader{
 }
 
 type createRoomReq struct {
-	Name       string            `json:"name"`
-	MapID      string            `json:"mapId"`
-	Password   string            `json:"password"`
-	Hidden     bool              `json:"hidden"`
-	HostLimits *models.PVPLimits `json:"hostLimits"`
+	Name          string            `json:"name"`
+	MapID         string            `json:"mapId"`
+	CustomMapName string            `json:"customMapName"`
+	CustomMapJSON string            `json:"customMapJson"`
+	PresetName    string            `json:"presetName"`
+	PresetJSON    string            `json:"presetJson"`
+	Password      string            `json:"password"`
+	Hidden        bool              `json:"hidden"`
+	HostLimits    *models.PVPLimits `json:"hostLimits"`
 }
 
 func (s *Server) handleGetPVPLimits(w http.ResponseWriter, r *http.Request) {
@@ -50,8 +55,53 @@ func (s *Server) handleRoomsRoot(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "创建房间参数错误")
 				return
 			}
+			customMapJSON := strings.TrimSpace(req.CustomMapJSON)
+			customMapName := strings.TrimSpace(req.CustomMapName)
+			if req.MapID == "sandbox" {
+				if customMapJSON == "" {
+					writeError(w, http.StatusBadRequest, "使用自定义地图创建房间时缺少地图数据")
+					return
+				}
+				if len(customMapJSON) > 1<<20 {
+					writeError(w, http.StatusBadRequest, "自定义地图数据过大（上限 1MB）")
+					return
+				}
+				if !json.Valid([]byte(customMapJSON)) {
+					writeError(w, http.StatusBadRequest, "自定义地图数据格式无效")
+					return
+				}
+				if customMapName == "" {
+					var meta struct {
+						Name string `json:"name"`
+					}
+					_ = json.Unmarshal([]byte(customMapJSON), &meta)
+					if strings.TrimSpace(meta.Name) != "" {
+						customMapName = strings.TrimSpace(meta.Name)
+					} else {
+						customMapName = "自定义沙盒地图"
+					}
+				}
+			} else {
+				customMapJSON = ""
+				customMapName = ""
+			}
+			presetJSON := strings.TrimSpace(req.PresetJSON)
+			presetName := strings.TrimSpace(req.PresetName)
+			if presetJSON != "" {
+				if len(presetJSON) > 256<<10 {
+					writeError(w, http.StatusBadRequest, "战场预设数据过大")
+					return
+				}
+				if !json.Valid([]byte(presetJSON)) {
+					writeError(w, http.StatusBadRequest, "战场预设数据格式无效")
+					return
+				}
+				if presetName == "" {
+					presetName = "自定义预设"
+				}
+			}
 			srvLimits := s.Store.GetPVPLimits()
-			rm := s.Rooms.CreateRoom(u.ID, u.Username, req.Name, req.MapID, req.Password, req.Hidden, srvLimits, req.HostLimits)
+			rm := s.Rooms.CreateRoom(u.ID, u.Username, req.Name, req.MapID, customMapName, customMapJSON, presetName, presetJSON, req.Password, req.Hidden, srvLimits, req.HostLimits)
 			writeJSON(w, http.StatusCreated, map[string]any{
 				"room":  rm.Summary(),
 				"fleet": "teamA",

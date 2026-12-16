@@ -119,12 +119,8 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	emailCfg := s.Store.GetEmailConfig(s.Cfg.Email)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":           true,
-		"dbDriver":     s.Store.Driver,
-		"rooms":        s.Rooms.Count(),
-		"emailEnabled": emailCfg.Enabled && strings.TrimSpace(emailCfg.SMTPHost) != "",
+		"ok": true,
 	})
 }
 
@@ -134,10 +130,8 @@ func (s *Server) handleRootInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"service":  "BattleshipServer",
-		"dbDriver": s.Store.Driver,
-		"adminWeb": "/admin",
-		"health":   "/api/health",
+		"service": "Fleet Showdown",
+		"ok":      true,
 	})
 }
 

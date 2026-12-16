@@ -107,27 +107,19 @@ func (s *Server) issueEmailCode(w http.ResponseWriter, email, purpose string) {
 
 	res, err := mailer.SendVerificationCode(emailCfg, email, purpose, code)
 	if err != nil {
-		errText := "邮件发送失败: " + err.Error()
-		if res.Hint != "" {
-			errText += "（" + res.Hint + "）"
-		}
-		writeError(w, http.StatusBadGateway, errText)
+		writeError(w, http.StatusBadGateway, "验证码发送失败，请稍后重试")
 		return
 	}
 
-	msg := fmt.Sprintf("验证码已发送至 %s，%d 分钟内有效，请查收邮箱", email, emailCfg.CodeTTLMin)
+	msg := fmt.Sprintf("验证码已发送至 %s，%d 分钟内有效", email, emailCfg.CodeTTLMin)
 	resp := map[string]any{
 		"ok":           true,
 		"message":      msg,
 		"expiresInSec": emailCfg.CodeTTLMin * 60,
 		"cooldownSec":  emailCfg.ResendSec,
-		"devMode":      res.DevMode,
 	}
-	if res.DevMode {
-		resp["message"] = fmt.Sprintf("当前服务器未启用 SMTP（开发演示模式），验证码已输出至服务器控制台（%d 分钟内有效）", emailCfg.CodeTTLMin)
-		if emailCfg.DevEchoCode {
-			resp["devCode"] = code
-		}
+	if res.DevMode && emailCfg.DevEchoCode {
+		resp["devCode"] = code
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
