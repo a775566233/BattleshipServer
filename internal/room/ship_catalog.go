@@ -1,6 +1,7 @@
 package room
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"BattleshipServer/internal/models"
@@ -97,22 +98,75 @@ func ValidateFleetAgainstLimits(roster []string, lim models.PVPLimits) error {
 	return nil
 }
 
-// ValidateDeploymentZone enforces strict faction spawn-zone boundaries:
-// - Team A (Red) must deploy strictly on the West side: X in [-3200, -450], Z in [-2400, 2400]
-// - Team B (Blue) must deploy strictly on the East side: X in [450, 3200], Z in [-2400, 2400]
-// Prevents players from ever dropping ships into the enemy spawn zone!
-func ValidateDeploymentZone(fleet string, placements []models.ShipDeployment) error {
+// ValidateDeploymentZone validates ship placement bounds against either custom map deploy zones
+// or generous official map bounds, preventing absurd out-of-world coordinates while supporting
+// arbitrary custom map spawn centers & sizes.
+func ValidateDeploymentZone(fleet string, placements []models.ShipDeployment, customMapJSON string) error {
+	if len(placements) == 0 {
+		return nil
+	}
+	if customMapJSON != "" {
+		var cmap struct {
+			FleetSpawns struct {
+				TeamA *struct {
+					X           float64 `json:"x"`
+					Z           float64 `json:"z"`
+					DeployWidth float64 `json:"deployWidth"`
+					DeployDepth float64 `json:"deployDepth"`
+				} `json:"teamA"`
+				TeamB *struct {
+					X           float64 `json:"x"`
+					Z           float64 `json:"z"`
+					DeployWidth float64 `json:"deployWidth"`
+					DeployDepth float64 `json:"deployDepth"`
+				} `json:"teamB"`
+			} `json:"fleetSpawns"`
+		}
+		if err := json.Unmarshal([]byte(customMapJSON), &cmap); err == nil {
+			sp := cmap.FleetSpawns.TeamA
+			if fleet == "teamB" {
+				sp = cmap.FleetSpawns.TeamB
+			}
+			if sp != nil {
+				hw := sp.DeployWidth * 0.5
+				if hw <= 0 {
+					hw = 1400
+				}
+				hd := sp.DeployDepth * 0.5
+				if hd <= 0 {
+					hd = 2200
+				}
+				margin := 220.0
+				minX, maxX := sp.X-hw-margin, sp.X+hw+margin
+				minZ, maxZ := sp.Z-hd-margin, sp.Z+hd+margin
+				for _, p := range placements {
+					if p.X < minX || p.X > maxX || p.Z < minZ || p.Z > maxZ {
+						return fmt.Errorf("战舰部署位置 (%.0f, %.0f) 超出己方部署区域", p.X, p.Z)
+					}
+				}
+				return nil
+			}
+		}
+		// Custom map without explicit fleetSpawns: enforce broad map sanity bounds
+		for _, p := range placements {
+			if p.X < -6000 || p.X > 6000 || p.Z < -6000 || p.Z > 6000 {
+				return fmt.Errorf("战舰部署位置 (%.0f, %.0f) 超出战场范围", p.X, p.Z)
+			}
+		}
+		return nil
+	}
+
 	for _, p := range placements {
-		if p.Z < -2600 || p.Z > 2600 {
-			return fmt.Errorf("战舰部署位置 Z=%.0f 超出战场南北边界 [-2600, 2600]", p.Z)
+		if p.Z < -4200 || p.Z > 4200 {
+			return fmt.Errorf("战舰部署位置 Z=%.0f 超出战场南北边界", p.Z)
 		}
 		if fleet == "teamA" {
-			if p.X > -420 || p.X < -3400 {
-				return fmt.Errorf("红方战舰必须部署在西侧己方区域 (X ∈ [-3400, -420])，禁止侵入中立带或蓝方出生区")
+			if p.X > 0 || p.X < -5200 {
+				return fmt.Errorf("红方战舰必须部署在西侧己方区域，禁止侵入敌方出生区")
 			}
 		} else {
-			if p.X < 420 || p.X > 3400 {
-				return fmt.Errorf("蓝方战舰必须部署在东侧己方区域 (X ∈ [420, 3400])，禁止侵入中立带或红方出生区")
+			if p.X < 0 || p.X > 5200 {
+				return fmt.Errorf("蓝方战舰必须部署在东侧己方区域，禁止侵入敌方出生区")
 			}
 		}
 	}

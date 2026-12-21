@@ -142,8 +142,9 @@ type PVPLimits struct {
 	AllowedShipIds    []string       `json:"allowedShipIds"` // empty = all ships within allowedCategories
 	// Extended amphibious, land fortification, ground combat & aviation unit limits:
 	// coastal_battery | airfield | pillbox | at_bunker | aa_fort | trench | tank | artillery | infantry | landing_craft | aircraft
-	AllowedUnitTypes []string       `json:"allowedUnitTypes"`
-	MaxPerUnitType   map[string]int `json:"maxPerUnitType"`
+	AllowedUnitTypes  []string       `json:"allowedUnitTypes"`
+	MaxPerUnitType    map[string]int `json:"maxPerUnitType"`
+	EconomyConfigJSON string         `json:"economyConfigJson,omitempty"`
 }
 
 var AllExtraUnitTypes = []string{
@@ -156,6 +157,7 @@ var AllExtraUnitTypes = []string{
 	"tank",
 	"artillery",
 	"infantry",
+	"amphibious_ship",
 	"landing_craft",
 	"aircraft",
 }
@@ -182,10 +184,11 @@ func DefaultPVPLimits() PVPLimits {
 			"pillbox":         8,
 			"at_bunker":       6,
 			"aa_fort":         6,
-			"trench":          10,
+			"trench":          600,
 			"tank":            10,
 			"artillery":       6,
 			"infantry":        16,
+			"amphibious_ship": 4,
 			"landing_craft":   8,
 			"aircraft":        90,
 		},
@@ -206,6 +209,7 @@ func ClampHostLimits(server PVPLimits, host *PVPLimits) PVPLimits {
 		AllowedShipIds:    make([]string, 0),
 		AllowedUnitTypes:  make([]string, 0),
 		MaxPerUnitType:    make(map[string]int),
+		EconomyConfigJSON: host.EconomyConfigJSON,
 	}
 
 	if host.MaxShipsPerFleet > 0 && host.MaxShipsPerFleet < res.MaxShipsPerFleet {

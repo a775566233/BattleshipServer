@@ -437,10 +437,27 @@ func (s *Store) GetPVPLimits() models.PVPLimits {
 	if lim.MaxPerUnitType == nil {
 		lim.MaxPerUnitType = def.MaxPerUnitType
 	} else {
+		_, hadAmphibShip := lim.MaxPerUnitType["amphibious_ship"]
 		for k, v := range def.MaxPerUnitType {
 			if _, ok := lim.MaxPerUnitType[k]; !ok {
 				lim.MaxPerUnitType[k] = v
 			}
+		}
+		if !hadAmphibShip {
+			found := false
+			for _, u := range lim.AllowedUnitTypes {
+				if u == "amphibious_ship" {
+					found = true
+					break
+				}
+			}
+			if !found {
+				lim.AllowedUnitTypes = append(lim.AllowedUnitTypes, "amphibious_ship")
+			}
+		}
+		// Migrate legacy discrete trench count (e.g. 10) to continuous length in meters
+		if tv, ok := lim.MaxPerUnitType["trench"]; ok && tv > 0 && tv <= 50 {
+			lim.MaxPerUnitType["trench"] = def.MaxPerUnitType["trench"]
 		}
 	}
 	return lim
@@ -747,6 +764,89 @@ func (s *Store) UpdateUserAdmin(id int64, maxSlots *int, useDefaultSlots bool, b
 		if _, err := s.SQL.Exec(s.rebind(`UPDATE users SET role = ? WHERE id = ?`), *role, id); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (s *Store) CountAdmins() int {
+	var cnt int
+	_ = s.SQL.QueryRow(`SELECT COUNT(*) FROM users WHERE role = 'admin'`).Scan(&cnt)
+	return cnt
+}
+
+func (s *Store) UpdateUserProfileAdmin(
+	id int64,
+	username *string,
+	email *string,
+	clearEmail bool,
+	emailVerified *bool,
+	passwordHash *string,
+) error {
+	if username != nil {
+		uName := strings.TrimSpace(*username)
+		if uName != "" {
+			if _, err := s.SQL.Exec(s.rebind(`UPDATE users SET username = ? WHERE id = ?`), uName, id); err != nil {
+				low := strings.ToLower(err.Error())
+				if strings.Contains(low, "unique") || strings.Contains(low, "duplicate") {
+					return ErrDuplicate
+				}
+				return err
+			}
+		}
+	}
+	if clearEmail {
+		var verArg any = 0
+		if s.Driver == "postgres" {
+			verArg = false
+		}
+		if _, err := s.SQL.Exec(s.rebind(`UPDATE users SET email = NULL, email_verified = ? WHERE id = ?`), verArg, id); err != nil {
+			return err
+		}
+	} else if email != nil {
+		norm := strings.ToLower(strings.TrimSpace(*email))
+		var emailArg any = nil
+		if norm != "" {
+			emailArg = norm
+		}
+		if _, err := s.SQL.Exec(s.rebind(`UPDATE users SET email = ? WHERE id = ?`), emailArg, id); err != nil {
+			low := strings.ToLower(err.Error())
+			if strings.Contains(low, "unique") || strings.Contains(low, "duplicate") {
+				return ErrDuplicateEmail
+			}
+			return err
+		}
+	}
+	if emailVerified != nil && !clearEmail {
+		var verArg any = 0
+		if s.Driver == "postgres" {
+			verArg = *emailVerified
+		} else if *emailVerified {
+			verArg = 1
+		}
+		if _, err := s.SQL.Exec(s.rebind(`UPDATE users SET email_verified = ? WHERE id = ?`), verArg, id); err != nil {
+			return err
+		}
+	}
+	if passwordHash != nil && *passwordHash != "" {
+		if _, err := s.SQL.Exec(s.rebind(`UPDATE users SET password_hash = ? WHERE id = ?`), *passwordHash, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) DeleteUser(id int64) error {
+	if _, err := s.SQL.Exec(s.rebind(`DELETE FROM save_slots WHERE user_id = ?`), id); err != nil {
+		return err
+	}
+	_, _ = s.SQL.Exec(s.rebind(`UPDATE exports SET author_id = NULL WHERE author_id = ?`), id)
+	res, err := s.SQL.Exec(s.rebind(`DELETE FROM users WHERE id = ?`), id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
 	}
 	return nil
 }

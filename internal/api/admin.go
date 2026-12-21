@@ -330,9 +330,19 @@ func (s *Server) handleAdminUserItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// PUT /api/admin/users/:id
+	// PUT /api/admin/users/:id (Full Update: username, email, emailVerified, password, role, maxSlots, banned)
 	if len(parts) == 1 && r.Method == http.MethodPut {
+		target, err := s.Store.GetUserByID(uid)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "用户不存在")
+			return
+		}
 		var req struct {
+			Username        *string `json:"username"`
+			Email           *string `json:"email"`
+			ClearEmail      bool    `json:"clearEmail"`
+			EmailVerified   *bool   `json:"emailVerified"`
+			Password        *string `json:"password"`
 			MaxSlots        *int    `json:"maxSlots"`
 			UseDefaultSlots bool    `json:"useDefaultSlots"`
 			Banned          *bool   `json:"banned"`
@@ -342,7 +352,110 @@ func (s *Server) handleAdminUserItem(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "请求格式错误")
 			return
 		}
-		if err := s.Store.UpdateUserAdmin(uid, req.MaxSlots, req.UseDefaultSlots, req.Banned, req.Role); err != nil {
+		adminUser := currentUser(r)
+
+		var cleanUsername *string
+		if req.Username != nil {
+			un := strings.TrimSpace(*req.Username)
+			if len(un) < 2 || len(un) > 32 {
+				writeError(w, http.StatusBadRequest, "用户名长度需为 2～32 个字符")
+				return
+			}
+			if strings.Contains(un, "@") {
+				writeError(w, http.StatusBadRequest, "用户名不能包含 @ 符号")
+				return
+			}
+			if un != target.Username {
+				if existing, err := s.Store.GetUserByUsername(un); err == nil && existing.ID != uid {
+					writeError(w, http.StatusConflict, "用户名已存在，请换一个")
+					return
+				}
+				cleanUsername = &un
+			}
+		}
+
+		var cleanEmail *string
+		clearEmail := req.ClearEmail
+		if req.Email != nil {
+			rawEmail := strings.TrimSpace(*req.Email)
+			if rawEmail == "" {
+				clearEmail = true
+			} else {
+				normEmail, err := normalizeAndValidateEmail(rawEmail)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				if normEmail != target.Email {
+					if existing, err := s.Store.GetUserByEmail(normEmail); err == nil && existing.ID != uid {
+						writeError(w, http.StatusConflict, "该邮箱已被其他账号使用")
+						return
+					}
+					cleanEmail = &normEmail
+				}
+			}
+		}
+
+		var newPassHash *string
+		if req.Password != nil && strings.TrimSpace(*req.Password) != "" {
+			pw := strings.TrimSpace(*req.Password)
+			if len(pw) < 4 || len(pw) > 64 {
+				writeError(w, http.StatusBadRequest, "密码长度需为 4～64 个字符")
+				return
+			}
+			h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "密码加密失败")
+				return
+			}
+			hs := string(h)
+			newPassHash = &hs
+		}
+
+		var cleanRole *string
+		if req.Role != nil {
+			rl := strings.ToLower(strings.TrimSpace(*req.Role))
+			if rl != "user" && rl != "admin" {
+				writeError(w, http.StatusBadRequest, "角色只能为 user 或 admin")
+				return
+			}
+			if target.Role == "admin" && rl != "admin" {
+				if adminUser != nil && adminUser.ID == uid {
+					writeError(w, http.StatusBadRequest, "不能取消当前登录管理员自身的管理员权限")
+					return
+				}
+				if s.Store.CountAdmins() <= 1 {
+					writeError(w, http.StatusBadRequest, "系统至少需要保留一名管理员")
+					return
+				}
+			}
+			cleanRole = &rl
+		}
+
+		if req.Banned != nil && *req.Banned {
+			if adminUser != nil && adminUser.ID == uid {
+				writeError(w, http.StatusBadRequest, "不能封禁当前登录的管理员账号")
+				return
+			}
+			if target.Role == "admin" && s.Store.CountAdmins() <= 1 {
+				writeError(w, http.StatusBadRequest, "不能封禁唯一管理员账号")
+				return
+			}
+		}
+
+		if err := s.Store.UpdateUserProfileAdmin(uid, cleanUsername, cleanEmail, clearEmail, req.EmailVerified, newPassHash); err != nil {
+			if errors.Is(err, db.ErrDuplicate) {
+				writeError(w, http.StatusConflict, "用户名已存在，请换一个")
+				return
+			}
+			if errors.Is(err, db.ErrDuplicateEmail) {
+				writeError(w, http.StatusConflict, "该邮箱已被其他账号使用")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "更新用户资料失败")
+			return
+		}
+		if err := s.Store.UpdateUserAdmin(uid, req.MaxSlots, req.UseDefaultSlots, req.Banned, cleanRole); err != nil {
 			writeError(w, http.StatusInternalServerError, "更新玩家配置失败")
 			return
 		}
@@ -351,7 +464,45 @@ func (s *Server) handleAdminUserItem(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "用户不存在")
 			return
 		}
+		adminName := "admin"
+		if adminUser != nil {
+			adminName = adminUser.Username
+		}
+		logger.Info("auth", fmt.Sprintf("管理员 %s 更新了用户 #%d (%s)", adminName, updated.ID, updated.Username), "")
 		writeJSON(w, http.StatusOK, map[string]any{"user": updated})
+		return
+	}
+
+	// DELETE /api/admin/users/:id
+	if len(parts) == 1 && r.Method == http.MethodDelete {
+		target, err := s.Store.GetUserByID(uid)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "用户不存在")
+			return
+		}
+		adminUser := currentUser(r)
+		if adminUser != nil && adminUser.ID == uid {
+			writeError(w, http.StatusBadRequest, "不能删除当前登录的管理员账号")
+			return
+		}
+		if target.Role == "admin" && s.Store.CountAdmins() <= 1 {
+			writeError(w, http.StatusBadRequest, "系统至少需要保留一名管理员，无法删除")
+			return
+		}
+		if err := s.Store.DeleteUser(uid); err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "用户不存在")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "删除用户失败")
+			return
+		}
+		adminName := "admin"
+		if adminUser != nil {
+			adminName = adminUser.Username
+		}
+		logger.Info("auth", fmt.Sprintf("管理员 %s 删除了用户 #%d (%s)", adminName, target.ID, target.Username), "")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 

@@ -62,8 +62,8 @@ func (s *Server) handleRoomsRoot(w http.ResponseWriter, r *http.Request) {
 					writeError(w, http.StatusBadRequest, "使用自定义地图创建房间时缺少地图数据")
 					return
 				}
-				if len(customMapJSON) > 1<<20 {
-					writeError(w, http.StatusBadRequest, "自定义地图数据过大（上限 1MB）")
+				if len(customMapJSON) > 4<<20 {
+					writeError(w, http.StatusBadRequest, "自定义地图数据过大（上限 4MB）")
 					return
 				}
 				if !json.Valid([]byte(customMapJSON)) {

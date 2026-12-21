@@ -27,6 +27,7 @@ type PlayerSlot struct {
 	Fleet       string                  `json:"fleet"` // "teamA" | "teamB"
 	Roster      []string                `json:"roster"`
 	Deployments []models.ShipDeployment `json:"deployments"`
+	DeployJSON  string                  `json:"deployJson,omitempty"`
 	Ready       bool                    `json:"ready"`
 	DeployReady bool                    `json:"deployReady"`
 	Connected   bool                    `json:"connected"`
@@ -118,7 +119,33 @@ func (r *BattleRoom) Summary() RoomSummary {
 	}
 }
 
-func (r *BattleRoom) StateSnapshotLocked() map[string]any {
+func redactPlayerSlot(p *PlayerSlot, hideDeploy bool) map[string]any {
+	if p == nil {
+		return nil
+	}
+	m := map[string]any{
+		"userId":      p.UserID,
+		"username":    p.Username,
+		"fleet":       p.Fleet,
+		"roster":      p.Roster,
+		"ready":       p.Ready,
+		"deployReady": p.DeployReady,
+		"connected":   p.Connected,
+	}
+	if hideDeploy {
+		m["deployments"] = []models.ShipDeployment{}
+	} else {
+		m["deployments"] = p.Deployments
+		if p.DeployJSON != "" {
+			m["deployJson"] = p.DeployJSON
+		}
+	}
+	return m
+}
+
+func (r *BattleRoom) StateSnapshotForFleetLocked(viewerFleet string) map[string]any {
+	hideA := r.Status == "deploying" && viewerFleet != "teamA"
+	hideB := r.Status == "deploying" && viewerFleet != "teamB"
 	snap := map[string]any{
 		"type":          "room_state",
 		"id":            r.ID,
@@ -132,8 +159,8 @@ func (r *BattleRoom) StateSnapshotLocked() map[string]any {
 		"status":        r.Status,
 		"hostUserId":    r.HostUserID,
 		"limits":        r.Limits,
-		"teamA":         r.TeamA,
-		"teamB":         r.TeamB,
+		"teamA":         redactPlayerSlot(r.TeamA, hideA),
+		"teamB":         redactPlayerSlot(r.TeamB, hideB),
 		"battleSeed":    r.BattleSeed,
 	}
 	if r.CustomMapJSON != "" {
@@ -143,6 +170,19 @@ func (r *BattleRoom) StateSnapshotLocked() map[string]any {
 		snap["presetJson"] = r.PresetJSON
 	}
 	return snap
+}
+
+func (r *BattleRoom) StateSnapshotLocked() map[string]any {
+	return r.StateSnapshotForFleetLocked("")
+}
+
+func (r *BattleRoom) broadcastStateLocked() {
+	if r.TeamA != nil && r.TeamA.conn != nil {
+		r.TeamA.sendJSON(r.StateSnapshotForFleetLocked("teamA"))
+	}
+	if r.TeamB != nil && r.TeamB.conn != nil {
+		r.TeamB.sendJSON(r.StateSnapshotForFleetLocked("teamB"))
+	}
 }
 
 func (r *BattleRoom) broadcastLocked(msg any) {
@@ -222,7 +262,7 @@ func (m *Manager) CreateRoom(
 			UserID:   hostID,
 			Username: hostName,
 			Fleet:    "teamA",
-			Roster:   []string{"bismarck", "prinz_eugen"},
+			Roster:   []string{},
 		},
 		BattleSeed: time.Now().UnixNano() % 100000000,
 		CreatedAt:  time.Now().UTC(),
@@ -291,9 +331,9 @@ func (m *Manager) JoinRoom(roomID, password string, userID int64, username strin
 		UserID:   userID,
 		Username: username,
 		Fleet:    "teamB",
-		Roster:   []string{"hood", "helena"},
+		Roster:   []string{},
 	}
-	rm.broadcastLocked(rm.StateSnapshotLocked())
+	rm.broadcastStateLocked()
 	return rm, "teamB", nil
 }
 
@@ -351,7 +391,7 @@ func (m *Manager) LeaveRoom(roomID string, userID int64) {
 			rm.TeamA.Ready = false
 			rm.TeamA.DeployReady = false
 		}
-		rm.broadcastLocked(rm.StateSnapshotLocked())
+		rm.broadcastStateLocked()
 	}
 	rm.mu.Unlock()
 }
@@ -361,6 +401,7 @@ type wsEnvelope struct {
 	Roster      []string                `json:"roster,omitempty"`
 	Ready       *bool                   `json:"ready,omitempty"`
 	Deployments []models.ShipDeployment `json:"deployments,omitempty"`
+	DeployJSON  string                  `json:"deployJson,omitempty"`
 	DeployReady *bool                   `json:"deployReady,omitempty"`
 	Command     json.RawMessage         `json:"command,omitempty"`
 	Snapshot    json.RawMessage         `json:"snapshot,omitempty"`
@@ -368,7 +409,7 @@ type wsEnvelope struct {
 }
 
 func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
-	conn.SetReadLimit(2 << 20)
+	conn.SetReadLimit(4 << 20)
 	rm.mu.Lock()
 	var seat *PlayerSlot
 	if rm.TeamA != nil && rm.TeamA.UserID == userID {
@@ -387,7 +428,7 @@ func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
 	}
 	seat.conn = conn
 	seat.Connected = true
-	rm.broadcastLocked(rm.StateSnapshotLocked())
+	rm.broadcastStateLocked()
 	rm.mu.Unlock()
 
 	defer func() {
@@ -395,7 +436,7 @@ func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
 		if seat.conn == conn {
 			seat.conn = nil
 			seat.Connected = false
-			rm.broadcastLocked(rm.StateSnapshotLocked())
+			rm.broadcastStateLocked()
 		}
 		rm.mu.Unlock()
 		_ = conn.Close()
@@ -413,19 +454,21 @@ func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
 				seat.sendJSON(map[string]any{"type": "error", "message": "当前阶段不可修改舰队编成"})
 				break
 			}
-			if err := ValidateFleetAgainstLimits(env.Roster, rm.Limits); err != nil {
-				seat.sendJSON(map[string]any{"type": "error", "message": err.Error()})
-				break
+			if len(env.Roster) > 0 {
+				if err := ValidateFleetAgainstLimits(env.Roster, rm.Limits); err != nil {
+					seat.sendJSON(map[string]any{"type": "error", "message": err.Error()})
+					break
+				}
 			}
 			seat.Roster = env.Roster
 			seat.Ready = false
-			rm.broadcastLocked(rm.StateSnapshotLocked())
+			rm.broadcastStateLocked()
 
 		case "set_ready":
 			if rm.Status != "waiting" || env.Ready == nil {
 				break
 			}
-			if *env.Ready {
+			if *env.Ready && len(seat.Roster) > 0 {
 				if err := ValidateFleetAgainstLimits(seat.Roster, rm.Limits); err != nil {
 					seat.sendJSON(map[string]any{"type": "error", "message": err.Error()})
 					break
@@ -437,17 +480,51 @@ func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
 				rm.TeamA.DeployReady = false
 				rm.TeamB.DeployReady = false
 			}
-			rm.broadcastLocked(rm.StateSnapshotLocked())
+			rm.broadcastStateLocked()
 
 		case "update_deployment":
 			if rm.Status != "deploying" {
 				break
 			}
-			if err := ValidateDeploymentZone(seat.Fleet, env.Deployments); err != nil {
+			deployments := env.Deployments
+			if env.DeployJSON != "" {
+				var parsedPlan struct {
+					Ships []struct {
+						ClassID string  `json:"classId"`
+						X       float64 `json:"x"`
+						Z       float64 `json:"z"`
+						Heading float64 `json:"heading"`
+					} `json:"ships"`
+				}
+				if err := json.Unmarshal([]byte(env.DeployJSON), &parsedPlan); err == nil {
+					syncedRoster := make([]string, 0, len(parsedPlan.Ships))
+					syncedDeps := make([]models.ShipDeployment, 0, len(parsedPlan.Ships))
+					for i, s := range parsedPlan.Ships {
+						if s.ClassID != "" {
+							syncedRoster = append(syncedRoster, s.ClassID)
+							syncedDeps = append(syncedDeps, models.ShipDeployment{
+								RosterIdx: i,
+								ClassID:   s.ClassID,
+								X:         s.X,
+								Z:         s.Z,
+								Heading:   s.Heading,
+							})
+						}
+					}
+					seat.Roster = syncedRoster
+					if len(deployments) == 0 && len(syncedDeps) > 0 {
+						deployments = syncedDeps
+					}
+				}
+			}
+			if err := ValidateDeploymentZone(seat.Fleet, deployments, rm.CustomMapJSON); err != nil {
 				seat.sendJSON(map[string]any{"type": "error", "message": err.Error()})
 				break
 			}
-			seat.Deployments = env.Deployments
+			seat.Deployments = deployments
+			if env.DeployJSON != "" {
+				seat.DeployJSON = env.DeployJSON
+			}
 			if env.DeployReady != nil {
 				seat.DeployReady = *env.DeployReady
 			}
@@ -465,6 +542,12 @@ func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
 					"teamADeployments": rm.TeamA.Deployments,
 					"teamBDeployments": rm.TeamB.Deployments,
 				}
+				if rm.TeamA.DeployJSON != "" {
+					startMsg["teamADeployJson"] = rm.TeamA.DeployJSON
+				}
+				if rm.TeamB.DeployJSON != "" {
+					startMsg["teamBDeployJson"] = rm.TeamB.DeployJSON
+				}
 				if rm.CustomMapJSON != "" {
 					startMsg["customMapJson"] = rm.CustomMapJSON
 				}
@@ -473,7 +556,7 @@ func (m *Manager) HandleWS(rm *BattleRoom, userID int64, conn *websocket.Conn) {
 				}
 				rm.broadcastLocked(startMsg)
 			}
-			rm.broadcastLocked(rm.StateSnapshotLocked())
+			rm.broadcastStateLocked()
 
 		case "rts_command":
 			// Broadcast RTS command with authoritative fleet stamp so players can only command their own fleet!

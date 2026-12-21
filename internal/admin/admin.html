@@ -185,6 +185,48 @@
           </div>
         </div>
 
+        <div id="edit-user-panel" style="display:none;background:rgba(12,24,42,0.94);border:1px solid rgba(250,204,21,0.5);border-radius:10px;padding:14px 16px;margin-bottom:14px">
+          <div style="font-size:14px;font-weight:700;color:#fde68a;margin-bottom:10px" id="eu-title">✏ 编辑用户</div>
+          <input type="hidden" id="eu-id" />
+          <div class="grid-2">
+            <div class="form-row">
+              <label>用户名（2~32字符，不含 @）</label>
+              <input id="eu-username" placeholder="输入用户名" />
+            </div>
+            <div class="form-row">
+              <label>重置密码（留空则不修改，4~64字符）</label>
+              <input id="eu-password" type="password" autocomplete="new-password" placeholder="留空保持原密码" />
+            </div>
+            <div class="form-row">
+              <label>绑定邮箱（清空则解绑）</label>
+              <input id="eu-email" type="email" placeholder="如 captain@example.com" />
+            </div>
+            <div class="form-row">
+              <label>账号角色</label>
+              <select id="eu-role">
+                <option value="user">普通玩家 (user)</option>
+                <option value="admin">管理员 (admin)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>自定义云端存档栏位上限（留空则恢复全局默认）</label>
+              <input id="eu-max-slots" type="number" min="0" max="200" placeholder="留空跟随全局默认" />
+            </div>
+            <div class="form-row" style="justify-content:flex-end;gap:10px">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:10px">
+                <input type="checkbox" id="eu-email-verified" /> 邮箱已验证
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#fca5a5">
+                <input type="checkbox" id="eu-banned" /> 封禁该账号
+              </label>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="btn btn-primary" id="eu-submit-btn" style="padding:8px 18px">💾 保存修改</button>
+            <button class="btn" id="eu-cancel-btn">取消</button>
+          </div>
+        </div>
+
         <div id="users-table-wrap"></div>
       </div>
 
@@ -337,21 +379,24 @@
       { id: 'CV', name: '航空母舰 (CV)' },
     ];
     const EXTRA_UNITS = [
+      { id: 'amphibious_ship', name: '🚢 登陆舰 AMPH', unit: '艘', def: 4, max: 16 },
+      { id: 'landing_craft', name: '🚤 登陆艇 LC', unit: '艘', def: 8, max: 30 },
       { id: 'coastal_battery', name: '🎯 岸防炮阵地', unit: '座', def: 6, max: 30 },
       { id: 'airfield', name: '🛫 岛屿机场', unit: '座', def: 2, max: 10 },
       { id: 'pillbox', name: '🧱 机枪碉堡', unit: '座', def: 8, max: 40 },
       { id: 'at_bunker', name: '🛡 反坦克碉堡', unit: '座', def: 6, max: 30 },
-      { id: 'aa_fort', name: '💥 88mm防空阵地', unit: '座', def: 6, max: 30 },
-      { id: 'trench', name: '🪖 防御战壕', unit: '条', def: 10, max: 40 },
+      { id: 'aa_fort', name: '💥 防空阵地', unit: '座', def: 6, max: 30 },
+      { id: 'trench', name: '🪖 防御战壕(m)', unit: 'm', def: 600, max: 3000 },
       { id: 'tank', name: '🚜 登陆/守备坦克', unit: '辆', def: 10, max: 40 },
       { id: 'artillery', name: '💣 野战火炮', unit: '门', def: 6, max: 30 },
       { id: 'infantry', name: '🔫 步兵班', unit: '支', def: 16, max: 60 },
-      { id: 'landing_craft', name: '🚤 两栖登陆艇', unit: '艘', def: 8, max: 30 },
       { id: 'aircraft', name: '✈ 航母/机场机库', unit: '架', def: 90, max: 240 },
     ];
     let token = localStorage.getItem('bs_admin_token') || '';
+    let currentAdminId = null;
     let currentLimits = null;
     let expandedUserId = null;
+    let usersCache = [];
 
     function showMsg(text, isErr = false) {
       const el = document.getElementById('global-msg');
@@ -374,6 +419,7 @@
       try {
         const me = await api('/api/auth/me');
         if (me.user.role !== 'admin') throw new Error('当前账号非管理员');
+        currentAdminId = me.user.id;
         document.getElementById('login-view').style.display = 'none';
         document.getElementById('main-view').style.display = 'block';
         document.getElementById('top-user').innerHTML = `
@@ -446,11 +492,12 @@
     async function loadUsers() {
       const q = document.getElementById('user-search').value.trim();
       const data = await api('/api/admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
-      const rows = data.users.map(u => `
+      usersCache = data.users || [];
+      const rows = usersCache.map(u => `
         <tr>
           <td>#${u.id}</td>
-          <td><strong>${u.username}</strong> ${u.role === 'admin' ? '<span class="pill pill-admin">管理员</span>' : '<span class="pill pill-user">玩家</span>'} ${u.banned ? '<span class="pill pill-ban">已封禁</span>' : ''}</td>
-          <td>${u.email ? `<span>${u.email}</span> ${u.emailVerified ? '<span class="pill pill-ok">已验证</span>' : ''}` : '<small style="color:#7c9bb8">未绑定</small>'}</td>
+          <td><strong>${escHtml(u.username)}</strong> ${u.role === 'admin' ? '<span class="pill pill-admin">管理员</span>' : '<span class="pill pill-user">玩家</span>'} ${u.banned ? '<span class="pill pill-ban">已封禁</span>' : ''}</td>
+          <td>${u.email ? `<span>${escHtml(u.email)}</span> ${u.emailVerified ? '<span class="pill pill-ok">已验证</span>' : ''}` : '<small style="color:#7c9bb8">未绑定</small>'}</td>
           <td><strong>${u.usedSlots}</strong> / ${u.effectiveMaxSlots} ${u.maxSlots === null ? '<small style="color:#8aa7c2">(默认)</small>' : '<small style="color:#fde68a">(定制)</small>'}</td>
           <td>
             <div style="display:flex;gap:6px;align-items:center">
@@ -460,9 +507,11 @@
             </div>
           </td>
           <td>
-            <div style="display:flex;gap:6px">
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn" onclick="openEditUser(${u.id})">✏ 编辑</button>
               <button class="btn" onclick="toggleUserSaves(${u.id})">查看存档(${u.usedSlots})</button>
-              ${u.role !== 'admin' ? `<button class="btn btn-danger" onclick="toggleBan(${u.id}, ${!u.banned})">${u.banned ? '解封' : '封禁'}</button>` : ''}
+              ${u.id !== currentAdminId ? `<button class="btn btn-danger" onclick="toggleBan(${u.id}, ${!u.banned})">${u.banned ? '解封' : '封禁'}</button>` : ''}
+              ${u.id !== currentAdminId ? `<button class="btn btn-danger" onclick="deleteUser(${u.id})">🗑 删除</button>` : ''}
             </div>
           </td>
         </tr>
@@ -475,6 +524,77 @@
         </table>`;
       if (expandedUserId !== null) loadUserSaves(expandedUserId);
     }
+
+    const editUserPanel = document.getElementById('edit-user-panel');
+    window.openEditUser = (uid) => {
+      const u = usersCache.find(x => x.id === uid);
+      if (!u) return;
+      document.getElementById('create-user-panel').style.display = 'none';
+      document.getElementById('eu-id').value = String(u.id);
+      document.getElementById('eu-title').textContent = '✏ 编辑用户 #' + u.id + '（' + u.username + '）';
+      document.getElementById('eu-username').value = u.username || '';
+      document.getElementById('eu-password').value = '';
+      document.getElementById('eu-email').value = u.email || '';
+      document.getElementById('eu-role').value = u.role || 'user';
+      document.getElementById('eu-max-slots').value = u.maxSlots !== null && u.maxSlots !== undefined ? String(u.maxSlots) : '';
+      document.getElementById('eu-email-verified').checked = !!u.emailVerified;
+      document.getElementById('eu-banned').checked = !!u.banned;
+      document.getElementById('eu-banned').disabled = (u.id === currentAdminId);
+      editUserPanel.style.display = 'block';
+      document.getElementById('eu-username').focus();
+    };
+    document.getElementById('eu-cancel-btn').onclick = () => {
+      editUserPanel.style.display = 'none';
+    };
+    document.getElementById('eu-submit-btn').onclick = async () => {
+      const uid = Number(document.getElementById('eu-id').value);
+      const username = document.getElementById('eu-username').value.trim();
+      const password = document.getElementById('eu-password').value;
+      const email = document.getElementById('eu-email').value.trim();
+      const role = document.getElementById('eu-role').value;
+      const maxSlotsRaw = document.getElementById('eu-max-slots').value.trim();
+      const emailVerified = document.getElementById('eu-email-verified').checked;
+      const banned = document.getElementById('eu-banned').checked;
+      const body = {
+        username,
+        email,
+        clearEmail: email === '',
+        emailVerified,
+        role,
+        banned,
+        useDefaultSlots: maxSlotsRaw === '',
+      };
+      if (password.trim() !== '') body.password = password;
+      if (maxSlotsRaw !== '') body.maxSlots = Math.max(0, Number(maxSlotsRaw));
+      try {
+        const res = await api('/api/admin/users/' + uid, {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        });
+        showMsg('已更新用户 #' + res.user.id + '（' + res.user.username + '）');
+        editUserPanel.style.display = 'none';
+        await loadAll();
+      } catch (e) {
+        showMsg(e.message, true);
+      }
+    };
+
+    window.deleteUser = async (uid) => {
+      const u = usersCache.find(x => x.id === uid);
+      const label = u ? `「${u.username}」(#${uid})` : `#${uid}`;
+      if (!confirm(`确认永久删除用户 ${label} 及其全部云端存档吗？此操作不可恢复！`)) return;
+      try {
+        await api('/api/admin/users/' + uid, { method: 'DELETE' });
+        showMsg('已删除用户 ' + label);
+        if (expandedUserId === uid) expandedUserId = null;
+        if (Number(document.getElementById('eu-id').value) === uid) editUserPanel.style.display = 'none';
+        await loadAll();
+      } catch (e) { showMsg(e.message, true); }
+    };
+
+    document.getElementById('user-search').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') loadUsers();
+    });
 
     window.updateUserSlots = async (uid, useDefault) => {
       try {
